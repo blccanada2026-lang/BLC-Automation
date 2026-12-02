@@ -49,6 +49,21 @@ succeeded. Once headroom returns, this failure mode is live again — so the fix
 the purge. No `*_DUPLICATE_XPERIOD` skip was found in `_SYS_LOGS` 2026-10-30 → 2026-12-02; older
 history is checked in step 0.
 
+**Visible behavior change after the fix.** A work log over the 16h daily cap used to throw once, then
+complete silently as `DUPLICATE` on retry (a silent drop). It now throws on every retry and
+dead-letters, with ERROR logs that `ExecutionHealthMonitor` alerts on. That is correct, but expect DLQ
+count and alerts to rise slightly.
+
+**Known, out of scope (flag only, R9).** `WorkLogCorrectionHandler.handleReassign` makes both appends in
+one `try`. If the VOID append succeeds and the NEW append fails, `clear()` runs and the retry appends
+the VOID row again. That handler has no FACT-level `isDuplicate_` to catch it. This predates PQ-2 and
+the reorder doesn't make it worse. It needs a separate approved fix.
+
+**PROD evidence for the purge gate (read 2026-12-02).** `MIGRATION_NORMALIZED` has 5,621 rows. Every
+VALID (entity_type, batch) group is fully REPLAYED: JOB/B-001 1,752; WORK_LOG B-001 2,783, B-002 427,
+B-004 619; CLIENT/B-001 6; STAFF/B-001 18. There are no BILLING or PAYROLL rows, so any `MIGR-BILL`/`MIGR-PAY` keys
+(and keys tagged with batches that have no rows) stay NOT CLEAN and are skipped.
+
 ---
 
 ## 2. Goals / Non-goals
