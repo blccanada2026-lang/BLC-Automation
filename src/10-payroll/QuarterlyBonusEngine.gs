@@ -363,6 +363,13 @@ var QuarterlyBonusEngine = (function () {
       if (role === 'DESIGNER' || role === 'QC' || role === 'QC_REVIEWER') {
         var tlScore = scores['TEAM_LEAD'];
         var pmScore = scores['PM'];
+        // A ratee whose roster pm_code is CEO is rated by the CEO acting as
+        // their PM — the CEO rating fills the PM slot (a real PM rating
+        // still wins). Q2 2026: DBG/AR001/DBS were rated this way. CTO
+        // decision 2026-12-02.
+        if (pmScore === undefined && staff && staff.pm_code === 'CEO' && scores['CEO'] !== undefined) {
+          pmScore = scores['CEO'];
+        }
         var managerScore;
         if (tlScore !== undefined && pmScore !== undefined) {
           managerScore = (tlScore + pmScore) / 2;  // both present — average

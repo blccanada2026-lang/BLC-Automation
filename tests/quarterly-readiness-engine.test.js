@@ -217,3 +217,55 @@ describe('QuarterlyReadinessEngine.applyReworkCycleBackfill', () => {
       .toThrow(/quarter must be one of Q1-Q4/);
   });
 });
+
+// 2026-12-02 — designers/QC whose roster pm_code is CEO are rated by the
+// CEO acting as their PM. Q2 2026: DBG, AR001 (DESIGNER) and DBS
+// (QC_REVIEWER) were rated by RAJ with rater_role CEO and stayed "missing"
+// (13/16) because only TEAM_LEAD/PM ratings counted for these roles.
+describe('getInternalRatings_ — CEO rating counts as PM rating when pm_code is CEO', () => {
+  function q2(rows) { mocks.store['FACT_PERFORMANCE_RATINGS|2026-Q2'] = rows.map(ratingRow); }
+
+  test('CEO-only rating counts for a designer / QC reviewer whose pm_code is CEO', () => {
+    seedRoster([
+      { person_code: 'DS1', role: 'DESIGNER',    pm_code: 'CEO' },
+      { person_code: 'QC1', role: 'QC_REVIEWER', pm_code: 'CEO' }
+    ]);
+    q2([{ ratee_code: 'DS1', rater_code: 'RAJ', rater_role: 'CEO', avg_score_normalized: 0.75 },
+        { ratee_code: 'QC1', rater_code: 'RAJ', rater_role: 'CEO', avg_score_normalized: 0.75 }]);
+    const r = QuarterlyBonusEngine.getInternalRatings_('2026-Q2');
+    expect(r.DS1).toBe(0.75);
+    expect(r.QC1).toBe(0.75);
+  });
+
+  test('CEO-only rating does NOT count when pm_code is someone else', () => {
+    seedRoster([{ person_code: 'DS1', role: 'DESIGNER', pm_code: 'SGO' }]);
+    q2([{ ratee_code: 'DS1', rater_code: 'RAJ', rater_role: 'CEO', avg_score_normalized: 0.75 }]);
+    expect(QuarterlyBonusEngine.getInternalRatings_('2026-Q2').DS1).toBeNull();
+  });
+
+  test('a real PM rating wins over the CEO rating', () => {
+    seedRoster([{ person_code: 'DS1', role: 'DESIGNER', pm_code: 'CEO' }]);
+    q2([{ ratee_code: 'DS1', rater_code: 'RAJ', rater_role: 'CEO', avg_score_normalized: 0.75 },
+        { ratee_code: 'DS1', rater_code: 'SGO', rater_role: 'PM',  avg_score_normalized: 0.5 }]);
+    expect(QuarterlyBonusEngine.getInternalRatings_('2026-Q2').DS1).toBe(0.5);
+  });
+
+  test('TL rating + CEO-as-PM rating are averaged like TL + PM', () => {
+    seedRoster([{ person_code: 'DS1', role: 'DESIGNER', pm_code: 'CEO' }]);
+    q2([{ ratee_code: 'DS1', rater_code: 'TL1', rater_role: 'TEAM_LEAD', avg_score_normalized: 0.5 },
+        { ratee_code: 'DS1', rater_code: 'RAJ', rater_role: 'CEO',       avg_score_normalized: 0.75 }]);
+    expect(QuarterlyBonusEngine.getInternalRatings_('2026-Q2').DS1).toBe(0.625);
+  });
+
+  test('readiness counts them as confirmed (Q2 2026 shape: 13/16 -> 16/16)', () => {
+    seedRoster([
+      { person_code: 'DBG',   role: 'DESIGNER',    pm_code: 'CEO' },
+      { person_code: 'AR001', role: 'DESIGNER',    pm_code: 'CEO' },
+      { person_code: 'DBS',   role: 'QC_REVIEWER', pm_code: 'CEO' }
+    ]);
+    q2(['DBG', 'AR001', 'DBS'].map(c => ({ ratee_code: c, rater_code: 'RAJ', rater_role: 'CEO', avg_score_normalized: 0.75 })));
+    const report = QuarterlyReadinessEngine.runQuarterlyReadinessCheck('ceo@test.blc.internal', 'Q2', 2026);
+    expect(report.ratings.staff_missing).toEqual([]);
+    expect(report.ratings.staff_confirmed).toBe(3);
+  });
+});
