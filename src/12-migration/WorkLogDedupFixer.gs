@@ -181,3 +181,78 @@ function runWorkLogDedupFixer_DryRun() { runWorkLogDedupFixer(true); }
 
 /** Live run — writes WORK_LOG_DUPLICATE_VOIDED events to FACT_WORK_LOGS. */
 function runWorkLogDedupFixer_LIVE()   { runWorkLogDedupFixer(false); }
+
+// ── 2026-11 one-off: AR001 / BLC-01616 / 2026-11-02 / 1h double-click ──
+// Two WORK_LOG_SUBMITTED rows 11 s apart (cc292648 17:42:31, 6c74acd5
+// 17:42:42 UTC), different queue ids; flagged HIGH by Check 1 daily since
+// 2026-11-03. Voids the later one with a standard WORK_LOG_VOIDED event —
+// the type checkDuplicateWorkLogs_() and PreBillingGate net out. Notes start
+// "Void of event_id <id>." so My Hours / WorkLogCorrectionHandler link the
+// void to its original (CORRECTION_NOTE_RE_). CTO directive 2026-12-02.
+
+var AR001_NOV_VOID_ = {
+  voidEventId: '6c74acd5-b250-4ca4-807f-9aabc05b7198',
+  keepEventId: 'cc292648-17f0-4b90-87b1-e5d89c4ccbeb',
+  periodId:    '2026-11',
+  actorCode:   'AR001',
+  jobNumber:   'BLC-01616',
+  workDate:    '2026-11-02',
+  hours:       1,
+  reason:      'Duplicate submission — 11-second double-click, voided by CTO directive 2026-12-02'
+};
+
+/**
+ * Run once from the PROD editor. Writes one WORK_LOG_VOIDED row (-1h)
+ * cancelling event 6c74acd5. Refuses if either row isn't exactly as
+ * expected; no-op if already voided.
+ * @returns {{written: number}}
+ */
+function runVoidAr001Nov02Duplicate() {
+  var MODULE = 'WorkLogDedupFixer';
+  var t = AR001_NOV_VOID_;
+  var rows = DAL.readAll(Config.TABLES.FACT_WORK_LOGS, { callerModule: MODULE, periodId: t.periodId });
+
+  function find(id) {
+    for (var i = 0; i < rows.length; i++) if (String(rows[i].event_id) === id) return rows[i];
+    return null;
+  }
+  function matches(r) {
+    return r && String(r.event_type) === Constants.EVENT_TYPES.WORK_LOG_SUBMITTED &&
+           String(r.actor_code).trim().toUpperCase() === t.actorCode &&
+           String(r.job_number).trim() === t.jobNumber &&
+           normWdFixer_(r.work_date) === t.workDate &&
+           parseFloat(r.hours) === t.hours;
+  }
+
+  var prefix = 'Void of event_id ' + t.voidEventId + '.';
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].event_type) === Constants.EVENT_TYPES.WORK_LOG_VOIDED &&
+        String(rows[i].notes || '').indexOf(prefix) === 0) {
+      console.log('[WorkLogDedupFixer] Already voided (' + rows[i].event_id + ') — nothing written.');
+      return { written: 0 };
+    }
+  }
+
+  var target = find(t.voidEventId);
+  if (!matches(target)) throw new Error('WorkLogDedupFixer: target ' + t.voidEventId + ' not found or not as expected — nothing written.');
+  if (!matches(find(t.keepEventId))) throw new Error('WorkLogDedupFixer: row to be kept ' + t.keepEventId + ' not found or not as expected — nothing written.');
+
+  var voidRow = {
+    event_id:        Identifiers.generateId(),
+    job_number:      t.jobNumber,
+    period_id:       t.periodId,
+    event_type:      Constants.EVENT_TYPES.WORK_LOG_VOIDED,
+    timestamp:       new Date().toISOString(),
+    actor_code:      t.actorCode,
+    actor_role:      String(target.actor_role || ''),
+    hours:           -t.hours,
+    work_date:       t.workDate,
+    notes:           prefix + ' ' + t.reason,
+    idempotency_key: 'CTO_VOID_' + t.voidEventId,
+    payload_json:    ''
+  };
+  DAL.appendRow(Config.TABLES.FACT_WORK_LOGS, voidRow, { callerModule: MODULE, periodId: t.periodId });
+  Logger.info('WORKLOG_CTO_VOID_WRITTEN', { module: MODULE, voided: t.voidEventId, void_event_id: voidRow.event_id });
+  console.log('[WorkLogDedupFixer] Wrote WORK_LOG_VOIDED ' + voidRow.event_id + ' (-1h) cancelling ' + t.voidEventId);
+  return { written: 1 };
+}
