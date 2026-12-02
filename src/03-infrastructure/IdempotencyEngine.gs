@@ -16,7 +16,7 @@
 // Script Properties quota — shared with secrets and config.
 //
 // LOAD ORDER: After Logger.gs
-// DEPENDENCIES: Config (LIMITS), Logger, HealthMonitor — all resolved at call time
+// DEPENDENCIES: Config (LIMITS), Logger — resolved at call time
 // ============================================================
 
 var IdempotencyEngine = (function () {
@@ -29,6 +29,10 @@ var IdempotencyEngine = (function () {
   var STORE_LIMIT_CHARS = 512000;
   var STAMP_RE_         = /^\d{4}-\d{2}-\d{2}$/;
   var DAY_MS_           = 86400000;
+  // Wall-clock budget for prune loops (Rule P1). HealthMonitor.isApproachingLimit()
+  // is inert unless startExecution() ran, and its 20s warn threshold would stop a
+  // nightly prune after a few dozen deletes — same 4.5-min guard as MigrationReplayEngine.
+  var PRUNE_TIME_BUDGET_MS = 270000;
 
   // Keys (after PREFIX) that pruneExpired() may delete. Allow-list only:
   // each is backed by a FACT-level isDuplicate_() in its handler, or (for
@@ -141,7 +145,7 @@ var IdempotencyEngine = (function () {
    * and malformed values are skipped. Per-key deleteProperty() only —
    * never deleteAllProperties() or setProperties(obj, true).
    *
-   * @param {{dryRun?: boolean, maxDeletes?: number}} [opts]  dryRun defaults to true.
+   * @param {{dryRun?: boolean, maxDeletes?: number, timeBudgetMs?: number}} [opts]  dryRun defaults to true.
    * @returns {{dryRun: boolean, scanned: number, eligible: number, deleted: number,
    *            legacySkipped: number, partial: boolean, ttlDays: number}}
    */
@@ -149,6 +153,8 @@ var IdempotencyEngine = (function () {
     opts = opts || {};
     var dryRun     = opts.dryRun !== false;
     var maxDeletes = opts.maxDeletes || 500;
+    var budgetMs   = opts.timeBudgetMs || PRUNE_TIME_BUDGET_MS;
+    var started    = Date.now();
     var ttl        = Config.LIMITS.idempotencyTtlDays;
     var today      = today_();
 
@@ -168,7 +174,7 @@ var IdempotencyEngine = (function () {
     if (!dryRun) {
       for (var i = 0; i < eligible.length; i++) {
         if (deleted >= maxDeletes) { partial = true; break; }
-        if (i > 0 && i % 20 === 0 && HealthMonitor.isApproachingLimit()) {   // Rule P1
+        if (i > 0 && i % 20 === 0 && Date.now() - started > budgetMs) {   // Rule P1
           partial = true;
           Logger.warn('IDEMPOTENCY_PRUNE_QUOTA_CUTOFF', { module: MODULE, deleted: deleted, eligible: eligible.length });
           break;

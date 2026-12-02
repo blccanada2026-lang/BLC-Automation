@@ -22,14 +22,14 @@ function loadSrc(relPath) {
 }
 
 const LIMIT = 512000;
-let props, logs, quotaHit, triggers, queueRows, setPropertiesCalls;
+let props, logs, slowDeletes, triggers, queueRows, setPropertiesCalls;
 
 function size() {
   return Object.keys(props).reduce((n, k) => n + k.length + props[k].length, 0);
 }
 
 function installMocks() {
-  props = {}; logs = []; quotaHit = false; triggers = []; queueRows = []; setPropertiesCalls = 0;
+  props = {}; logs = []; slowDeletes = false; triggers = []; queueRows = []; setPropertiesCalls = 0;
   const store = {
     getProperties: () => Object.assign({}, props),
     getProperty: k => (k in props ? props[k] : null),
@@ -43,7 +43,7 @@ function installMocks() {
       setPropertiesCalls++;
       Object.keys(obj).forEach(k => { props[k] = String(obj[k]); });
     },
-    deleteProperty: k => { delete props[k]; },
+    deleteProperty: k => { delete props[k]; if (slowDeletes) jest.setSystemTime(Date.now() + 10000); },
     deleteAllProperties: () => { throw new Error('TEST: deleteAllProperties is forbidden'); }
   };
   global.PropertiesService = { getScriptProperties: () => store };
@@ -58,7 +58,7 @@ function installMocks() {
     warn:  (c, d) => logs.push({ lvl: 'WARN', c, d }),
     error: (c, d) => logs.push({ lvl: 'ERROR', c, d })
   };
-  global.HealthMonitor = { isApproachingLimit: () => quotaHit };
+  global.HealthMonitor = { isApproachingLimit: () => { throw new Error('TEST: must not depend on HealthMonitor'); } };
   global.DAL = { readAll: t => (t === 'STG_PROCESSING_QUEUE' ? queueRows.slice() : []) };
   global.ScriptApp = {
     getProjectTriggers: () => triggers.slice(),
@@ -170,9 +170,9 @@ describe('IdempotencyEngine.pruneExpired', () => {
     expect(r.partial).toBe(true);
   });
 
-  test('quota guard stops the loop', () => {
+  test('4.5-minute wall-clock guard stops the loop (10s per delete)', () => {
     for (let i = 0; i < 50; i++) props['IDEM_WORK_LOG_' + i] = '2026-01-01';
-    quotaHit = true;
+    slowDeletes = true;
     const r = IdempotencyEngine.pruneExpired({ dryRun: false });
     expect(r.deleted).toBeLessThan(50);
     expect(r.partial).toBe(true);

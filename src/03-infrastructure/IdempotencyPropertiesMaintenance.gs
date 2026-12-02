@@ -22,7 +22,7 @@
 // are NOT migration-replay keys and are never touched here.
 //
 // LOAD ORDER: After IdempotencyEngine.gs
-// DEPENDENCIES: IdempotencyEngine, DAL, Config, HealthMonitor, DriveApp, ScriptApp
+// DEPENDENCIES: IdempotencyEngine, DAL, Config, DriveApp, ScriptApp
 // ============================================================
 
 /**
@@ -367,6 +367,7 @@ function idemMigrRefuse_(reason) {
 
 var IDEM_LEGACY_DELETE_LIMIT_ = 1000;
 var IDEM_LEGACY_STAMP_CHUNK_  = 500;
+var IDEM_LEGACY_TIME_BUDGET_MS_ = 270000;   // 4.5 min wall clock (Rule P1)
 
 /**
  * One-time migration of allow-listed handler keys still holding the legacy
@@ -388,6 +389,7 @@ var IDEM_LEGACY_STAMP_CHUNK_  = 500;
 function migrateLegacyIdemKeys(dryRun) {
   var MODULE = 'IdempotencyPropertiesMaintenance';
   dryRun = dryRun !== false;
+  var started = Date.now();
   var ttl   = Config.LIMITS.idempotencyTtlDays;
   var tz    = Session.getScriptTimeZone();
   var today = IdempotencyEngine.today();
@@ -427,7 +429,7 @@ function migrateLegacyIdemKeys(dryRun) {
     // Deletes first — they free the room the stamps (+9 chars each) need.
     var batch = toDelete.slice(0, IDEM_LEGACY_DELETE_LIMIT_);
     for (var i = 0; i < batch.length; i++) {
-      if (i > 0 && i % 20 === 0 && HealthMonitor.isApproachingLimit()) break;   // Rule P1
+      if (i > 0 && i % 20 === 0 && Date.now() - started > IDEM_LEGACY_TIME_BUDGET_MS_) break;   // Rule P1
       store.deleteProperty(batch[i]);
       result.deleted++;
     }

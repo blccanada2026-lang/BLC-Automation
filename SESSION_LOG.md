@@ -25,6 +25,12 @@
 - **Next:** DEV-run verify/export/`selfTestRestoreRoundTrip()` (:199); merge to main, push, push:prod;
   Raj runs the Step 0 scratch assessment + `runListTriggers()` (src/setup/Triggers.gs:317); purge batches with
   Raj's approval at execution; Nov billing 2026-11A/B; then PR 2 (TTL prune, Check 11).
+- **Later 2026-12-02:** PR 1 merged and in PROD (verified by `clasp pull` diff). Raj ran the purge: 2,706 keys
+  deleted. AR001 void: Raj is doing it via the portal (WORK_LOG_VOIDED, event 6c74acd5), because a
+  DUPLICATE_VOIDED row would not clear Check 1 or PreBillingGate. Not yet confirmed.
+- **PR 2 on `fix/pq2-idempotency-ttl` (pushed to DEV + GitHub, NOT merged, NOT PROD):** date stamps,
+  nightly 02:00 `runIdempotencyPrune()` (IdempotencyPruneJob.gs), ERROR at >=80%, Check 11, digest store %,
+  queue-resolved `migrateLegacyIdemKeys()`. PROD order is in spec §9. Nov billing waits for PR 2.
 - **Flags:** 16h-cap rejections now dead-letter (no silent drop) → expect alerts. Reassign double-append
   on partial failure is pre-existing and out of scope. `diag/cross-month-worklog-audit` is unpushed.
 
