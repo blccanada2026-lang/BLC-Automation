@@ -242,3 +242,34 @@ DEV in-GAS runs behind a `Config.isDev()` guard with synthetic `TEST-` keys only
 3. Purge all leftover migration-replay key classes (not just `MIGR-JOB`) — approved, gated per §3.6 A.
 4. November billing was NOT attempted — `FACT_BILLING_LEDGER` has no November tabs, so no
    `INVOICE_GROUP_2026-11*` write has failed yet. Run 2026-11A/B only after the purge restores headroom.
+
+## 9. PR 2 as built (`fix/pq2-idempotency-ttl`, 2026-12-02)
+
+Raj's PR 2 request changed two thresholds from the draft:
+- **ERROR alert at ≥80%.** `runIdempotencyPrune()` (`IdempotencyPruneJob.gs`) logs
+  `IDEMPOTENCY_STORE_HIGH` at ERROR after the nightly prune if the store is still ≥80%.
+  `ExecutionHealthMonitor` emails ERRORs within 15 min. Store-full failures in `checkAndMark` also log
+  ERROR, once per execution.
+- **Check 11 is HIGH at ≥80% (was 85%) and MEDIUM at ≥70%.** It logs `IDEMPOTENCY_STORE_USAGE` (INFO) on
+  every run, and the daily digest intro includes "Script Properties store: X% full." **Limitation:** the
+  digest email still goes out only on days with HIGH findings. On a quiet day the % appears only in
+  `_SYS_LOGS`. Check 11 deliberately does not emit a daily INFO finding, because that would break the
+  "All clear" result and the issue counts.
+
+**Legacy migration (§3.6 B), `migrateLegacyIdemKeys(dryRun)` / `migrateLegacyIdemKeysLive()`.**
+For each allow-listed key whose value is `'1'`, the migration looks up the queue item in
+`STG_PROCESSING_QUEUE` (`created_at`, falling back to `updated_at`):
+- COMPLETED and older than 45 days → delete.
+- COMPLETED within 45 days → stamp with the item's date.
+- Not COMPLETED, not found, or no date → stamp with today. This is conservative: the key is kept a full TTL.
+- `PERF_RATING|` keys → delete. Each holds a random id, so it can never match again.
+
+It deletes at most 1,000 per run and runs deletes before stamps, because stamps add 9 chars each. Stamps
+are written via `setProperties(chunk ≤500, false)`. Stamping everything with today's date was rejected:
+it defers every deletion by 45 days while the store keeps growing.
+
+**PROD order:** deploy → `previewIdempotencyPrune()` and `migrateLegacyIdemKeys()` (dry run) →
+`migrateLegacyIdemKeysLive()` with Raj's approval, repeated until 0 legacy keys remain →
+`runInstallIdempotencyPruneTrigger()`. If the store is ≥80% before the migration, expect the ERROR alert
+on the first nightly run.
+

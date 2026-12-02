@@ -22,7 +22,7 @@
 // are NOT migration-replay keys and are never touched here.
 //
 // LOAD ORDER: After IdempotencyEngine.gs
-// DEPENDENCIES: none
+// DEPENDENCIES: IdempotencyEngine, DAL, Config, HealthMonitor, DriveApp, ScriptApp
 // ============================================================
 
 /**
@@ -362,3 +362,92 @@ function idemMigrRefuse_(reason) {
   console.log('REFUSED — nothing deleted: ' + reason);
   return { deleted: 0, refused: reason };
 }
+
+// ── PQ-2 PR 2: one-time stamp migration for legacy '1' keys ────
+
+var IDEM_LEGACY_DELETE_LIMIT_ = 1000;
+var IDEM_LEGACY_STAMP_CHUNK_  = 500;
+
+/**
+ * One-time migration of allow-listed handler keys still holding the legacy
+ * value '1' (unknown age), so the nightly prune can age them out. Each
+ * key's queue item is looked up in STG_PROCESSING_QUEUE (created_at, falling
+ * back to updated_at — created_at has a known gap):
+ *   - item COMPLETED and older than the TTL       → delete now
+ *   - item COMPLETED within the TTL               → stamp with the item's date
+ *   - item not COMPLETED, not found, or undated   → stamp with today (kept a full TTL)
+ *   - PERF_RATING| keys (random id, can never match again) → delete now
+ * Deletes ≤1,000 per run via deleteProperty(); stamps via
+ * setProperties(chunk, false) — never deleteAllOthers=true. Dry run unless
+ * dryRun === false. Re-run until it reports 0 legacy keys.
+ *
+ * @param {boolean} [dryRun]  Pass false to write. Default true.
+ * @returns {{dryRun: boolean, legacy: number, toDelete: number, stampItemDate: number,
+ *            stampToday: number, deleted: number, stamped: number}}
+ */
+function migrateLegacyIdemKeys(dryRun) {
+  var MODULE = 'IdempotencyPropertiesMaintenance';
+  dryRun = dryRun !== false;
+  var ttl   = Config.LIMITS.idempotencyTtlDays;
+  var tz    = Session.getScriptTimeZone();
+  var today = IdempotencyEngine.today();
+  var store = PropertiesService.getScriptProperties();
+  var all   = store.getProperties();
+
+  var legacy = Object.keys(all).filter(function(k) {
+    return all[k] === '1' && IdempotencyEngine.isPrunableKey(k);
+  });
+
+  var queue = {};
+  DAL.readAll(Config.TABLES.STG_PROCESSING_QUEUE, { callerModule: MODULE }).forEach(function(r) {
+    var t = new Date(r.created_at).getTime();
+    if (isNaN(t)) t = new Date(r.updated_at).getTime();
+    queue[String(r.queue_id || '').toUpperCase()] = { status: String(r.status || ''), t: t };
+  });
+
+  var toDelete = [], stamps = {}, stampItemDate = 0, stampToday = 0;
+  legacy.forEach(function(k) {
+    var rest = k.substring('IDEM_'.length);
+    if (rest.indexOf('PERF_RATING|') === 0) { toDelete.push(k); return; }
+    var qid  = rest.replace(/^(WORK_LOG|JOB_CREATE|QC_SUBMIT)_/, '');
+    var item = queue[qid];
+    if (!item || isNaN(item.t) || item.status !== 'COMPLETED') {
+      stamps[k] = today; stampToday++; return;
+    }
+    var itemDate = Utilities.formatDate(new Date(item.t), tz, 'yyyy-MM-dd');
+    var age = Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(itemDate + 'T00:00:00Z')) / 86400000);
+    if (age > ttl) { toDelete.push(k); return; }
+    stamps[k] = itemDate; stampItemDate++;
+  });
+
+  var result = { dryRun: dryRun, legacy: legacy.length, toDelete: toDelete.length,
+                 stampItemDate: stampItemDate, stampToday: stampToday, deleted: 0, stamped: 0 };
+
+  if (!dryRun) {
+    // Deletes first — they free the room the stamps (+9 chars each) need.
+    var batch = toDelete.slice(0, IDEM_LEGACY_DELETE_LIMIT_);
+    for (var i = 0; i < batch.length; i++) {
+      if (i > 0 && i % 20 === 0 && HealthMonitor.isApproachingLimit()) break;   // Rule P1
+      store.deleteProperty(batch[i]);
+      result.deleted++;
+    }
+    var stampKeys = Object.keys(stamps);
+    for (var j = 0; j < stampKeys.length; j += IDEM_LEGACY_STAMP_CHUNK_) {
+      var chunk = {};
+      stampKeys.slice(j, j + IDEM_LEGACY_STAMP_CHUNK_).forEach(function(k) { chunk[k] = stamps[k]; });
+      store.setProperties(chunk, false);
+      result.stamped += Object.keys(chunk).length;
+    }
+  }
+
+  Logger.info('IDEM_LEGACY_MIGRATION', { module: MODULE, result: result });
+  console.log((dryRun ? 'DRY RUN — ' : '') + 'legacy keys: ' + result.legacy +
+              ' | delete: ' + result.toDelete + ' | stamp item date: ' + stampItemDate +
+              ' | stamp today: ' + stampToday + ' | deleted: ' + result.deleted +
+              ' | stamped: ' + result.stamped +
+              (toDelete.length > result.deleted && !dryRun ? ' — re-run to continue deleting.' : ''));
+  return result;
+}
+
+/** Live run of migrateLegacyIdemKeys() — writes. Raj approval required in PROD. */
+function migrateLegacyIdemKeysLive() { return migrateLegacyIdemKeys(false); }

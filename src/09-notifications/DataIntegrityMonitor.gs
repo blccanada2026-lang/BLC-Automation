@@ -5,12 +5,12 @@
 // Orchestrator: severity framework, runDataIntegrityChecks(), and (as
 // of commit 5) trigger wiring + severity-based alerting.
 //
-// The 10 check functions this file calls live in sibling files
+// The 11 check functions this file calls live in sibling files
 // (split 2026-07-09 to stay under RULE A8's ~500-line module cap,
 // .claude/rules/core_rules.md — the original single-file version hit
 // 828 lines). Same global GAS namespace, so no import is needed:
 //   DataIntegrityChecks_WorkLog.gs  — checks 1, 2, 6, 7 (FACT_WORK_LOGS)
-//   DataIntegrityChecks_Entity.gs   — checks 3, 5, 8, 9, 10 (dimension/VW)
+//   DataIntegrityChecks_Entity.gs   — checks 3, 5, 8, 9, 10, 11 (dimension/VW/properties store)
 //   DataSelfHealing.gs              — check 4 + dead letter/queue-stall healing (commit 3)
 //   PreBillingGate.gs               — pre-billing gate (commit 4)
 //
@@ -93,7 +93,7 @@ var DIM_SEVERITY_ = { CRITICAL: 'CRITICAL', HIGH: 'HIGH', MEDIUM: 'MEDIUM', INFO
 var DIM_ALERT_RECIPIENT_ = 'raj.nair@bluelotuscanada.ca';
 
 /**
- * Runs Checks 1–10, logs a summary to console grouped by severity, and
+ * Runs Checks 1–11, logs a summary to console grouped by severity, and
  * returns the full structured result. Read-only. No trigger, no email
  * (those land in commit 5) — call this manually from the Apps Script
  * editor or chain it into other runners.
@@ -133,6 +133,9 @@ function runDataIntegrityChecks() {
   try { issues = issues.concat(checkVwStateIntegrity_()); }
   catch (e) { console.log('[DataIntegrityMonitor] Check 10 (VW state integrity) failed: ' + e.message); }
 
+  try { issues = issues.concat(checkIdempotencyStoreUsage_()); }
+  catch (e) { console.log('[DataIntegrityMonitor] Check 11 (properties store usage) failed: ' + e.message); }
+
   var bySeverity = { CRITICAL: [], HIGH: [], MEDIUM: [], INFO: [] };
   issues.forEach(function(i) {
     (bySeverity[i.severity] || (bySeverity[i.severity] = [])).push(i);
@@ -155,7 +158,7 @@ function runDataIntegrityChecks() {
     console.log('  • [' + i.severity + '] ' + i.check + ' — ' + i.message);
   });
   if (issues.length === 0) {
-    console.log('[DataIntegrityMonitor] ✅ All clear — no issues detected across checks 1–10.');
+    console.log('[DataIntegrityMonitor] ✅ All clear — no issues detected across checks 1–11.');
   }
 
   return { issues: issues, bySeverity: bySeverity, counts: counts };
@@ -166,7 +169,7 @@ function runDataIntegrityChecks() {
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Runs all 10 checks (via runDataIntegrityChecks()) then routes by
+ * Runs all 11 checks (via runDataIntegrityChecks()) then routes by
  * severity: CRITICAL emails immediately, HIGH/MEDIUM write to
  * _SYS_INTEGRITY_DIGEST for their respective digest emails, INFO is
  * already logged by runDataIntegrityChecks() itself. Bind this to the
@@ -285,6 +288,9 @@ function runSendDailyIntegrityDigest() {
   var subject = 'BLC Nexus Daily Integrity Report — ' + rows.length + ' issue' + (rows.length !== 1 ? 's' : '');
   var intro   = rows.length + ' HIGH-severity issue' + (rows.length !== 1 ? 's' : '') +
                 ' found in the last 24 hours, grouped by check.';
+  try {
+    intro += ' Script Properties store: ' + IdempotencyEngine.getStoreUsage().pct + '% full.';
+  } catch (e) { /* usage line is informational — never block the digest */ }
 
   if (Config.isDev()) {
     console.log('[DataIntegrityMonitor] DEV — would send daily digest: ' + subject);
