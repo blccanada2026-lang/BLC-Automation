@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-02 Session (P0: idempotency store full, PQ-2)
+
+- **Restart after the Oct 20 session.** PROD health: the integrity digest runs daily; the queue processor is alive.
+  AR001 duplicate (BLC-01616, 1h, 2026-11-02) has been flagged HIGH daily and is not voided. DLQ has
+  Sarty's 3h on BLC-01855 (2026-11-18), never recorded. Q2 ratings are still 13/16 (SGO hasn't rated DBG/AR001/DBS).
+- **P0:** Script Properties full since 2026-11-11 (984 `IDEMPOTENCY_STORE_FULL`, fail-open). Damage scan:
+  0 duplicate idempotency_keys in Nov WL/JE/QC and none across Nov/Dec. Also broken while full:
+  `INVOICE_GROUP_*` (Nov billing: not attempted yet), ClientFeedback form IDs, TimesheetNotifier markers.
+- **Design (approved):** `docs/superpowers/specs/2026-12-02-idempotency-store-ttl-design.md`. TTL 45d,
+  handler reorder in scope (R9 acknowledged), purge all migration-replay key classes.
+- **PR 1 on `fix/pq2-idempotency-store` (79bdc48, 1846561), pushed to DEV, NOT merged, NOT PROD:**
+  - Handlers mark the idempotency key only right before the guarded FACT write. Old bug: an ensurePartition or 16h-cap
+    throw left the key set, and the retry was silently dropped as DUPLICATE.
+  - Purge generalized and gated: `verifyIdemMigrPurgeSafety()` (IdempotencyPropertiesMaintenance.gs:253),
+    `purgeIdemMigrKeysBatch()` (:320) requires a CLEAN (class, batch), no migration triggers, and the key
+    present in the newest `exportIdemMigrKeysBeforePurge()` (:118) export. jest 4,827 pass.
+  - PROD `MIGRATION_NORMALIZED`: all VALID groups fully REPLAYED (JOB B-001 1,752; WL B-001/002/004).
+- **Next:** DEV-run verify/export/`selfTestRestoreRoundTrip()` (:199); merge to main, push, push:prod;
+  Raj runs the Step 0 scratch assessment + `runListTriggers()` (src/setup/Triggers.gs:317); purge batches with
+  Raj's approval at execution; Nov billing 2026-11A/B; then PR 2 (TTL prune, Check 11).
+- **Flags:** 16h-cap rejections now dead-letter (no silent drop) → expect alerts. Reassign double-append
+  on partial failure is pre-existing and out of scope. `diag/cross-month-worklog-audit` is unpushed.
+
+---
+
 ## 2026-10-20 Session, later (Team Lead My Hours / correction scope)
 
 - **Problem:** Sandy's My Hours showed 13 people, and he could amend/void/reassign their hours
