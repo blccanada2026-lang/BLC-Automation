@@ -550,6 +550,10 @@ var WorkLogCorrectionHandler = (function () {
       );
     }
 
+    // Partition ensured BEFORE the idempotency mark (PQ-2): nothing between
+    // the mark and appendRow may throw, or a retry would be skipped.
+    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
+
     // ── Step 8: Idempotency ──────────────────────────────────────
     var idempotencyKey = 'WL_AMEND_' + queueId;
     if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
@@ -558,8 +562,6 @@ var WorkLogCorrectionHandler = (function () {
     }
 
     // ── Step 9: Write WORK_LOG_AMENDED ──────────────────────────
-    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
-
     var eventRow = {
       event_id:        Identifiers.generateId(),
       job_number:       p.job_number,
@@ -656,6 +658,10 @@ var WorkLogCorrectionHandler = (function () {
       );
     }
 
+    // Partition ensured BEFORE the idempotency mark (PQ-2): nothing between
+    // the mark and appendRow may throw, or a retry would be skipped.
+    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
+
     // ── Step 8: Idempotency ──────────────────────────────────────
     var idempotencyKey = 'WL_VOID_' + queueId;
     if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
@@ -664,8 +670,6 @@ var WorkLogCorrectionHandler = (function () {
     }
 
     // ── Step 9: Write WORK_LOG_VOIDED ───────────────────────────
-    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
-
     var eventRow = {
       event_id:        Identifiers.generateId(),
       job_number:       p.job_number,
@@ -776,16 +780,18 @@ var WorkLogCorrectionHandler = (function () {
       );
     }
 
+    // Partition ensured BEFORE the idempotency mark (PQ-2): nothing between
+    // the mark and appendRow may throw, or a retry would be skipped.
+    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
+    if (newPeriodId !== periodId) {
+      DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, newPeriodId, MODULE);
+    }
+
     // ── Step 9: Idempotency — ONE key covers BOTH writes ─────────
     var idempotencyKey = 'WL_REASSIGN_' + queueId;
     if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
       Logger.warn('WORK_LOG_REASSIGN_DUPLICATE', { module: MODULE, queue_id: queueId });
       return 'DUPLICATE';
-    }
-
-    DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, periodId, MODULE);
-    if (newPeriodId !== periodId) {
-      DAL.ensurePartition(Config.TABLES.FACT_WORK_LOGS, newPeriodId, MODULE);
     }
 
     var reasonNote = 'Reassigned by ' + (actor.displayName || actor.email) + ' (' + actor.role + '). Reason: ' + p.reason;

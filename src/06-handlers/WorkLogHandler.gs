@@ -326,21 +326,6 @@ var WorkLogHandler = (function () {
       return 'DUPLICATE';
     }
 
-    // ── Step 5b: Cross-period idempotency (Rule A5 support) ──
-    // The FACT scan above only covers the current period partition.
-    // IdempotencyEngine persists keys in ScriptProperties, catching
-    // retries that cross a period boundary or hit a different partition.
-    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
-      Logger.warn('WORK_LOG_DUPLICATE_XPERIOD', {
-        module:          'WorkLogHandler',
-        message:         'Duplicate work log (cross-period idempotency) — skipping',
-        queue_id:        queueId,
-        job_number:      jobNumber,
-        idempotency_key: idempotencyKey
-      });
-      return 'DUPLICATE';
-    }
-
     // ── Step 5c: Content-based duplicate guard ──────────────
     var periodId  = Identifiers.generateCurrentPeriodId();
     var actorCode = String(actor.personCode || '');
@@ -376,6 +361,25 @@ var WorkLogHandler = (function () {
     // is NOT skipped (otherwise a transient write failure would
     // silently drop the work log).
     var eventRow = buildEvent_(cleanPayload, actor, periodId, idempotencyKey, rawPayload);
+
+    // ── Step 7a: Cross-period idempotency (Rule A5 support) ──
+    // The FACT scan above only covers the current period partition.
+    // IdempotencyEngine persists keys in ScriptProperties, catching
+    // retries that cross a period boundary or hit a different partition.
+    // Marked immediately before the guarded write (PQ-2): nothing between
+    // this mark and appendRow may throw, or a retry would be skipped as a
+    // duplicate and the work log silently dropped.
+    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
+      Logger.warn('WORK_LOG_DUPLICATE_XPERIOD', {
+        module:          'WorkLogHandler',
+        message:         'Duplicate work log (cross-period idempotency) — skipping',
+        queue_id:        queueId,
+        job_number:      jobNumber,
+        idempotency_key: idempotencyKey
+      });
+      return 'DUPLICATE';
+    }
+
     try {
       DAL.appendRow(
         Config.TABLES.FACT_WORK_LOGS,

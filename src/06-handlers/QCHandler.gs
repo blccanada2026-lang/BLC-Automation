@@ -168,13 +168,6 @@ var QCHandler = (function () {
       return 'DUPLICATE';
     }
 
-    // Cross-period idempotency — the FACT scan above only covers the
-    // current partition; this catches retries across period boundaries.
-    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
-      Logger.warn('QC_SUBMIT_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
-      return 'DUPLICATE';
-    }
-
     var periodId = Identifiers.generateCurrentPeriodId();
     DAL.ensurePartition(Config.TABLES.FACT_QC_EVENTS, periodId, 'QCHandler');
 
@@ -182,6 +175,14 @@ var QCHandler = (function () {
       Constants.EVENT_TYPES.QC_SUBMITTED,
       cleanPayload, actor, periodId, idempotencyKey, rawPayload
     );
+    // Cross-period idempotency — the FACT scan above only covers the
+    // current partition; this catches retries across period boundaries.
+    // Marked immediately before the guarded write (PQ-2): nothing between
+    // this mark and appendRow may throw, or a retry would be skipped.
+    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
+      Logger.warn('QC_SUBMIT_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
+      return 'DUPLICATE';
+    }
     try {
       DAL.appendRow(Config.TABLES.FACT_QC_EVENTS, eventRow, { callerModule: 'QCHandler', periodId: periodId });
     } catch (e) {
@@ -287,13 +288,6 @@ var QCHandler = (function () {
       return 'DUPLICATE';
     }
 
-    // Cross-period idempotency — the FACT scan above only covers the
-    // current partition; this catches retries across period boundaries.
-    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
-      Logger.warn('QC_REVIEW_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
-      return 'DUPLICATE';
-    }
-
     var periodId = Identifiers.generateCurrentPeriodId();
     DAL.ensurePartition(Config.TABLES.FACT_QC_EVENTS, periodId, 'QCHandler');
 
@@ -302,6 +296,14 @@ var QCHandler = (function () {
       : '';
     var eventRow = buildQCEvent_(eventType, cleanPayload, actor, periodId, idempotencyKey, rawPayload);
     eventRow.qc_session_id = sessionId;
+    // Cross-period idempotency — the FACT scan above only covers the
+    // current partition; this catches retries across period boundaries.
+    // Marked immediately before the guarded write (PQ-2): nothing between
+    // this mark and appendRow may throw, or a retry would be skipped.
+    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
+      Logger.warn('QC_REVIEW_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
+      return 'DUPLICATE';
+    }
     try {
       DAL.appendRow(Config.TABLES.FACT_QC_EVENTS, eventRow, { callerModule: 'QCHandler', periodId: periodId });
     } catch (e) {
@@ -413,17 +415,18 @@ var QCHandler = (function () {
       return 'DUPLICATE';
     }
 
-    // Cross-period idempotency — the FACT scan above only covers the
-    // current partition; this catches retries across period boundaries.
-    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
-      Logger.warn('CLIENT_SENT_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
-      return 'DUPLICATE';
-    }
-
     var periodId = Identifiers.generateCurrentPeriodId();
     DAL.ensurePartition(Config.TABLES.FACT_QC_EVENTS, periodId, 'QCHandler');
 
     var eventRow = buildQCEvent_(Constants.EVENT_TYPES.CLIENT_SENT, cleanPayload, actor, periodId, idempotencyKey, rawPayload);
+    // Cross-period idempotency — the FACT scan above only covers the
+    // current partition; this catches retries across period boundaries.
+    // Marked immediately before the guarded write (PQ-2): nothing between
+    // this mark and appendRow may throw, or a retry would be skipped.
+    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
+      Logger.warn('CLIENT_SENT_DUPLICATE_XPERIOD', { module: 'QCHandler', message: 'Duplicate (cross-period idempotency) — skipping', job_number: jobNumber });
+      return 'DUPLICATE';
+    }
     try {
       DAL.appendRow(Config.TABLES.FACT_QC_EVENTS, eventRow, { callerModule: 'QCHandler', periodId: periodId });
     } catch (e) {

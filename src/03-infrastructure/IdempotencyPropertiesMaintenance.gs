@@ -11,22 +11,15 @@
 // (2,705 failed writes, 0 confirmed duplicate FACT rows resulting from
 // them — see CTO_TASK_QUEUE.md TASK PQ-1 for full investigation).
 //
-// IMPORTANT — not all IDEM_MIGR-WL-* keys are equally safe to delete.
-// Batch mapping (confirmed from each importer's own source):
-//   BATCH-001 = default/general cutover batch (MigrationConfig.CURRENT_BATCH)
-//   BATCH-002 = MayTimesheetImporter.gs
-//   BATCH-003 = Q1TimesheetImporter.gs (task queue notes raw Q1 dedup still uncleaned)
-//   BATCH-004 = JuneWorkLogImporter.gs — ACTIVELY BEING RECONCILED, DO NOT PURGE.
-//     JuneWorkLogImporter.gs contains live BATCH-004-HOURS-FIX correction
-//     functions referencing "BATCH-004 idempotency gaps" — these markers
-//     are still load-bearing. MigrationReplayEngine.gs's replay_status
-//     sheet flag is the primary duplicate guard (checked before the
-//     handler even runs, line ~375), but batchMarkReplayed_() can silently
-//     fail to set it (try/catch swallows the error) — the IDEM_MIGR-WL-*
-//     Script Property is the only remaining guard in that case.
-//
-// SAFE_BATCH_TAGS below must be explicitly confirmed batch-by-batch before
-// running the purge — do not widen it without that confirmation.
+// PQ-2 (2026-12-02): store full again since 2026-11-11. Purge generalized
+// from IDEM_MIGR-WL-* to every migration-replay key class (IDEM_MIGR_CLASSES_
+// below). BATCH-004's earlier exclusion is replaced by a per-(class, batch)
+// gate: a key is deleted only when every VALID MIGRATION_NORMALIZED row for
+// its entity_type + batch is REPLAYED (the replay engine's primary guard
+// would skip all of them anyway), no trigger can reach a migration replay or
+// import, and the key is present in the newest Drive export (the undo path).
+// Recon-filler keys (RECON-*, per-filler prefixes) and one-off fixer keys
+// are NOT migration-replay keys and are never touched here.
 //
 // LOAD ORDER: After IdempotencyEngine.gs
 // DEPENDENCIES: none
@@ -87,22 +80,53 @@ function censusIdemMigrKeys() {
   }
 }
 
+
+var IDEM_MIGR_CLASSES_ = {
+  'IDEM_MIGR-WL-':     'WORK_LOG',
+  'IDEM_MIGR-JOB-':    'JOB',
+  'IDEM_MIGR-CLIENT-': 'CLIENT',
+  'IDEM_MIGR-STAFF-':  'STAFF',
+  'IDEM_MIGR-BILL-':   'BILLING',
+  'IDEM_MIGR-PAY-':    'PAYROLL'
+};
+var IDEM_MIGR_EXPORT_PREFIX_ = 'idem_migr_export_';
+var IDEM_MIGR_PURGE_LIMIT_   = 1000;
+var IDEM_MIGR_TRIGGER_RE_    = /replay|import|normaliz|recon|fill/i;
+
+/** Returns the IDEM_MIGR_CLASSES_ prefix a key belongs to, or null. */
+function idemMigrClassOf_(key) {
+  var prefixes = Object.keys(IDEM_MIGR_CLASSES_);
+  for (var i = 0; i < prefixes.length; i++) {
+    if (key.indexOf(prefixes[i]) === 0) return prefixes[i];
+  }
+  return null;
+}
+
+/** Migration batch a key was written for — every replay key ends in '-' + batch. */
+function idemMigrBatchOf_(key) {
+  var i = key.lastIndexOf('BATCH-');
+  return i === -1 ? null : key.substring(i);
+}
+
 /**
- * Read-only. Exports ALL IDEM_MIGR-WL-* keys+values to a Drive file
- * before any purge touches them — makes the purge reversible.
+ * Read-only. Exports ALL migration-replay keys (every IDEM_MIGR_CLASSES_
+ * prefix) with their values to one Drive file — the undo path for
+ * purgeIdemMigrKeysBatch(), which deletes only keys present in the newest
+ * such file. Never exports any other property.
+ * @returns {number} keys exported
  */
 function exportIdemMigrKeysBeforePurge() {
-  var PREFIX = 'IDEM_MIGR-WL-';
   var props = PropertiesService.getScriptProperties().getProperties();
-  var matched = Object.keys(props).filter(function(k) { return k.indexOf(PREFIX) === 0; });
+  var matched = Object.keys(props).filter(function(k) { return idemMigrClassOf_(k) !== null; });
 
-  var lines = ['IDEM_MIGR-WL-* properties export (pre-purge backup) — ' + new Date().toISOString(),
+  var lines = ['IDEM_MIGR-* properties export (pre-purge backup) — ' + new Date().toISOString(),
                'Total keys: ' + matched.length, ''];
   matched.forEach(function(k) { lines.push(k + ' = ' + props[k]); });
 
-  var filename = 'idem_migr_wl_export_' + new Date().toISOString().replace(/[:.]/g, '-') + '.txt';
+  var filename = IDEM_MIGR_EXPORT_PREFIX_ + new Date().toISOString().replace(/[:.]/g, '-') + '.txt';
   var file = DriveApp.createFile(filename, lines.join('\n'), MimeType.PLAIN_TEXT);
-  console.log('Exported ' + matched.length + ' keys to: ' + file.getUrl());
+  console.log('Exported ' + matched.length + ' keys to: ' + file.getUrl() + ' (file id ' + file.getId() + ')');
+  return matched.length;
 }
 
 /**
@@ -128,13 +152,13 @@ function previewIdemMigrKeyPurge() {
   });
 }
 
+
 /**
- * Restores IDEM_MIGR-WL-* keys from a Drive export file written by
+ * Restores migration-replay keys from an export written by
  * exportIdemMigrKeysBeforePurge() (or selfTestRestoreRoundTrip()'s
- * disposable copy of the same format). Every value in these markers is
- * the literal string '1' — the property's existence is the marker, not
- * its content — so restoration is a plain setProperty() replay of each
- * exported line. This is the actual undo path for the purge below.
+ * disposable copy of the same format). The property's existence is the
+ * marker, so restoration is a plain setProperty() replay of each exported
+ * line. This is the actual undo path for the purge below.
  *
  * @param {string} fileId  Drive file ID of the export to restore from.
  * @returns {number}  Count of keys restored.
@@ -151,7 +175,7 @@ function restoreIdemMigrKeysFromExport(fileId) {
     if (idx === -1) return; // header/blank lines, not a key=value row
     var key = line.substring(0, idx);
     var value = line.substring(idx + 3);
-    if (key.indexOf('IDEM_MIGR-WL-') !== 0) return; // safety: only restore expected prefix
+    if (idemMigrClassOf_(key) === null) return; // safety: only restore migration-replay keys
     props.setProperty(key, value);
     restored++;
   });
@@ -162,9 +186,9 @@ function restoreIdemMigrKeysFromExport(fileId) {
 
 /**
  * Self-contained round-trip test of the export → delete → restore path.
- * Samples 3 REAL, already-existing IDEM_MIGR-WL-*BATCH-002* keys (BATCH-002
- * is fully confirmed replayed — see CTO_TASK_QUEUE.md TASK PQ-1) rather than
- * creating new dummy keys: the store has been intermittently AT its 500KB
+ * Samples 3 REAL, already-existing migration-replay keys (any
+ * IDEM_MIGR_CLASSES_ prefix; PQ-1 purged the BATCH-002 keys this used to
+ * sample) rather than creating new dummy keys: the store has been intermittently AT its 500KB
  * limit (confirmed 2026-09-01), so any setProperty() of a brand-new key can
  * fail. Deleting then restoring the SAME existing key is space-neutral —
  * needs no spare quota — and still proves the exact mechanism the purge
@@ -173,18 +197,16 @@ function restoreIdemMigrKeysFromExport(fileId) {
  * actually lost even mid-test.
  */
 function selfTestRestoreRoundTrip() {
-  var PREFIX = 'IDEM_MIGR-WL-';
-  var TEST_BATCH_TAG = 'BATCH-002';
   var SAMPLE_SIZE = 3;
 
   var props = PropertiesService.getScriptProperties();
   var allProps = props.getProperties();
   var candidates = Object.keys(allProps).filter(function(k) {
-    return k.indexOf(PREFIX) === 0 && k.indexOf(TEST_BATCH_TAG) !== -1;
+    return idemMigrClassOf_(k) !== null;
   });
 
   if (candidates.length < SAMPLE_SIZE) {
-    console.log('Not enough ' + TEST_BATCH_TAG + ' keys to sample (' + candidates.length + ' found). Aborting.');
+    console.log('Not enough migration-replay keys to sample (' + candidates.length + ' found). Aborting.');
     return;
   }
 
@@ -192,7 +214,7 @@ function selfTestRestoreRoundTrip() {
   var originalValues = {};
   testKeys.forEach(function(k) { originalValues[k] = allProps[k]; });
 
-  console.log('Sampling ' + testKeys.length + ' REAL existing ' + TEST_BATCH_TAG + ' keys:');
+  console.log('Sampling ' + testKeys.length + ' REAL existing migration-replay keys:');
   testKeys.forEach(function(k) { console.log('  ' + k + ' = ' + originalValues[k]); });
 
   var lines = ['SELF-TEST export (real keys, will be restored) — ' + new Date().toISOString(),
@@ -218,53 +240,125 @@ function selfTestRestoreRoundTrip() {
     : 'ROUND-TRIP TEST FAILED — do not trust the restore path until this is fixed.');
 }
 
+
 /**
- * Deletes historical migration idempotency-key properties in batches,
- * RESTRICTED to SAFE_BATCH_TAGS only — BATCH-004 (JuneWorkLogImporter,
- * still being actively reconciled per CTO_TASK_QUEUE.md) is deliberately
- * excluded until explicitly confirmed closed. Recomputes the matching set
- * fresh on every call, self-reports remaining count, self-terminates at 0.
- * Re-run repeatedly until it reports PURGE COMPLETE.
+ * Read-only. For every (key class, batch) group present in the store,
+ * reports how many VALID MIGRATION_NORMALIZED rows for that entity_type +
+ * batch are not REPLAYED. A group is clean only when that count is 0 and
+ * the batch has rows at all. Also lists any installed trigger whose handler
+ * could reach a migration replay/import — any such trigger blocks the purge.
+ *
+ * @returns {{groups: Object, triggersOk: boolean, blockingTriggers: string[]}}
+ */
+function verifyIdemMigrPurgeSafety() {
+  var MODULE = 'IdempotencyPropertiesMaintenance';
+  var keys = Object.keys(PropertiesService.getScriptProperties().getProperties());
+
+  var totals = {}, open = {};
+  DAL.readAll(Config.TABLES.MIGRATION_NORMALIZED, { callerModule: MODULE }).forEach(function(r) {
+    if (String(r.validation_status || '') !== 'VALID') return;
+    var g = r.entity_type + '|' + r.migration_batch;
+    totals[g] = (totals[g] || 0) + 1;
+    if (String(r.replay_status || '') !== 'REPLAYED') open[g] = (open[g] || 0) + 1;
+  });
+
+  var groups = {};
+  keys.forEach(function(k) {
+    var cls = idemMigrClassOf_(k);
+    if (!cls) return;
+    var batch = idemMigrBatchOf_(k);
+    var id = cls + '|' + (batch || '(no batch)');
+    if (!groups[id]) {
+      var ng = IDEM_MIGR_CLASSES_[cls] + '|' + batch;
+      var normRows = batch ? (totals[ng] || 0) : 0;
+      var openRows = batch ? (open[ng] || 0) : 0;
+      groups[id] = { prefix: cls, batch: batch, keys: 0, normRows: normRows, openRows: openRows,
+                     clean: !!batch && normRows > 0 && openRows === 0 };
+    }
+    groups[id].keys++;
+  });
+
+  var blocking = ScriptApp.getProjectTriggers()
+    .map(function(t) { return t.getHandlerFunction(); })
+    .filter(function(h) { return IDEM_MIGR_TRIGGER_RE_.test(h); });
+
+  console.log('=== Migration-replay key groups (class | batch: keys, VALID norm rows, not REPLAYED -> status) ===');
+  Object.keys(groups).sort().forEach(function(id) {
+    var g = groups[id];
+    console.log('  ' + id + ': ' + g.keys + ' keys, ' + g.normRows + ' rows, ' + g.openRows + ' open -> ' +
+                (g.clean ? 'CLEAN' : 'NOT CLEAN (will be skipped)'));
+  });
+  console.log(blocking.length ? 'BLOCKING TRIGGERS: ' + blocking.join(', ') : 'No migration triggers installed.');
+
+  return { groups: groups, triggersOk: blocking.length === 0, blockingTriggers: blocking };
+}
+
+/** Newest non-trashed export file from exportIdemMigrKeysBeforePurge(), or null. */
+function latestIdemMigrExport_() {
+  var it = DriveApp.searchFiles('title contains "' + IDEM_MIGR_EXPORT_PREFIX_ + '" and trashed = false');
+  var newest = null;
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getName().indexOf(IDEM_MIGR_EXPORT_PREFIX_) !== 0) continue;
+    if (!newest || f.getDateCreated().getTime() > newest.getDateCreated().getTime()) newest = f;
+  }
+  return newest;
+}
+
+/**
+ * Deletes migration-replay idempotency keys in batches of up to 1,000.
+ * Deletes a key only if ALL of these hold (re-checked fresh on every run):
+ *   1. no installed trigger can reach a migration replay/import;
+ *   2. its (class, batch) group is CLEAN per verifyIdemMigrPurgeSafety();
+ *   3. it is present in the newest exportIdemMigrKeysBeforePurge() file.
+ * Uses deleteProperty() per key only — never deleteAllProperties() or
+ * setProperties(obj, true). Re-run until it reports PURGE COMPLETE.
+ *
+ * @returns {{deleted: number, remaining?: number, complete?: boolean,
+ *            notInExport?: number, refused?: string}}
  */
 function purgeIdemMigrKeysBatch() {
-  var PREFIX = 'IDEM_MIGR-WL-';
-  // Confirmed safe 2026-09-01, see CTO_TASK_QUEUE.md TASK PQ-1 for the
-  // full verification chain: no trigger reaches migration replay, both
-  // batches' MIGRATION_NORMALIZED.replay_status fully clean (BATCH-001's
-  // 14 apparent exceptions confirmed to be validation-rejected TEST-*
-  // fixtures with zero corresponding Script Properties), and the
-  // export/restore path proven via a real-data round-trip test.
-  // BATCH-004 (JuneWorkLogImporter, still under active reconciliation)
-  // deliberately excluded — do not add it without re-running that
-  // verification chain against its own current state.
-  var SAFE_BATCH_TAGS = ['BATCH-001', 'BATCH-002'];
-  var BATCH_LIMIT = 1000;
-
-  if (SAFE_BATCH_TAGS.length === 0) {
-    console.log('SAFE_BATCH_TAGS is empty — refusing to delete anything. ' +
-                'Run censusIdemMigrKeys() first, confirm which batches are ' +
-                'safe, then populate SAFE_BATCH_TAGS before re-running.');
-    return;
+  var check = verifyIdemMigrPurgeSafety();
+  if (!check.triggersOk) {
+    return idemMigrRefuse_('migration trigger(s) installed: ' + check.blockingTriggers.join(', '));
   }
+  var file = latestIdemMigrExport_();
+  if (!file) {
+    return idemMigrRefuse_('no export file found — run exportIdemMigrKeysBeforePurge() first');
+  }
+
+  var exported = {};
+  file.getBlob().getDataAsString().split('\n').forEach(function(line) {
+    var idx = line.indexOf(' = ');
+    if (idx !== -1) exported[line.substring(0, idx)] = true;
+  });
 
   var props = PropertiesService.getScriptProperties();
-  var allMatched = Object.keys(props.getProperties()).filter(function(k) {
-    return k.indexOf(PREFIX) === 0;
-  });
-  var targetKeys = allMatched.filter(function(k) {
-    return SAFE_BATCH_TAGS.some(function(tag) { return k.indexOf(tag) !== -1; });
+  var eligible = [], notInExport = 0;
+  Object.keys(props.getProperties()).forEach(function(k) {
+    var cls = idemMigrClassOf_(k);
+    if (!cls) return;
+    var g = check.groups[cls + '|' + (idemMigrBatchOf_(k) || '(no batch)')];
+    if (!g || !g.clean) return;
+    if (!exported[k]) { notInExport++; return; }
+    eligible.push(k);
   });
 
-  console.log('Fresh recount this execution: ' + targetKeys.length +
-              ' keys remain (restricted to ' + SAFE_BATCH_TAGS.join(', ') + ').');
-  if (targetKeys.length === 0) {
-    console.log('PURGE COMPLETE — no matching keys remain in the approved batch set.');
-    return;
+  if (eligible.length === 0) {
+    console.log('PURGE COMPLETE — no eligible keys remain. ' +
+                (notInExport ? notInExport + ' clean key(s) are not in the export; re-export to include them.' : ''));
+    return { deleted: 0, remaining: 0, complete: true, notInExport: notInExport };
   }
 
-  var batch = targetKeys.slice(0, BATCH_LIMIT);
-  batch.forEach(function(key) { props.deleteProperty(key); });
+  var batch = eligible.slice(0, IDEM_MIGR_PURGE_LIMIT_);
+  batch.forEach(function(k) { props.deleteProperty(k); });
+  var remaining = eligible.length - batch.length;
+  console.log('Deleted ' + batch.length + ' keys (export ' + file.getName() + '). ' +
+              remaining + ' eligible remain — re-run to continue.');
+  return { deleted: batch.length, remaining: remaining, complete: false, notInExport: notInExport };
+}
 
-  console.log('Deleted ' + batch.length + ' keys this run. ' +
-              (targetKeys.length - batch.length) + ' remain — re-run to continue.');
+function idemMigrRefuse_(reason) {
+  console.log('REFUSED — nothing deleted: ' + reason);
+  return { deleted: 0, refused: reason };
 }

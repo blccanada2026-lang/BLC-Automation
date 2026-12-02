@@ -496,27 +496,13 @@ var JobCreateHandler = (function () {
       return 'DUPLICATE';
     }
 
-    // Cross-period idempotency — the FACT scan above only covers the
-    // current partition; this catches retries across period boundaries.
-    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
-      Logger.warn('JOB_CREATE_DUPLICATE_XPERIOD', {
-        module:          'JobCreateHandler',
-        message:         'Duplicate job create (cross-period idempotency) — skipping',
-        queue_id:        queueId,
-        idempotency_key: idempotencyKey
-      });
-      return 'DUPLICATE';
-    }
-
     // ── Step 3b: Recent content-duplicate guard ─────────────
     // Catches a genuinely separate submission the queue_id-based checks
     // above cannot (see findRecentContentDuplicate_'s own header
-    // comment). Clears the idempotency mark just set above before
-    // throwing, so a deliberate retry of this exact queue item isn't
-    // itself blocked by a stale mark from this aborted attempt.
+    // comment). Runs before the idempotency mark (Step 6a), so a
+    // deliberate retry of this exact queue item isn't blocked.
     var recentDupe = findRecentContentDuplicate_(cleanPayload, payload, actor);
     if (recentDupe) {
-      IdempotencyEngine.clear(idempotencyKey);
       Logger.warn('JOB_CREATE_RECENT_CONTENT_DUPLICATE', {
         module:              'JobCreateHandler',
         message:             'Blocked — matches a job created moments ago',
@@ -599,6 +585,23 @@ var JobCreateHandler = (function () {
       idempotencyKey,
       rawPayload
     );
+
+    // ── Step 6a: Cross-period idempotency ──────────────────
+    // The FACT scan above only covers the current partition; this catches
+    // retries across period boundaries. Marked immediately before the
+    // guarded write (PQ-2): nothing between this mark and appendRow may
+    // throw, or a retry would be skipped as a duplicate and the job
+    // creation silently dropped. A duplicate caught here has already
+    // consumed a sequence number — a gap, acceptable per Step 4.5.
+    if (!IdempotencyEngine.checkAndMark(idempotencyKey)) {
+      Logger.warn('JOB_CREATE_DUPLICATE_XPERIOD', {
+        module:          'JobCreateHandler',
+        message:         'Duplicate job create (cross-period idempotency) — skipping',
+        queue_id:        queueId,
+        idempotency_key: idempotencyKey
+      });
+      return 'DUPLICATE';
+    }
 
     // On failure, release the idempotency mark so the queue retry
     // is NOT skipped (otherwise a transient write failure would
