@@ -427,10 +427,11 @@ var Config = (function () {
     quotaApiCallWarning: 150,
 
     // ── Idempotency ──────────────────────────────────────
-    // How long idempotency keys are retained in _SYS_IDEMPOTENCY
-    // before they can be purged. Must be longer than any realistic
-    // form resubmission window.
-    idempotencyTtlDays: 30,
+    // Days an allow-listed IdempotencyEngine key (Script Properties,
+    // IDEM_WORK_LOG_/JOB_CREATE_/QC_SUBMIT_/PERF_RATING|) is kept before
+    // the nightly 02:00 runIdempotencyPrune() deletes it. Must exceed any
+    // realistic queue retry/recovery window. 45 approved 2026-12-02 (PQ-2).
+    idempotencyTtlDays: 45,
 
     // ── Archival ─────────────────────────────────────────
     // FACT table partitions older than this are moved to archive tabs.

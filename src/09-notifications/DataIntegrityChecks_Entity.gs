@@ -4,7 +4,8 @@
 //
 // Data integrity Checks 3, 5, 8, 9, 10 — all dimension/VW-focused
 // (DIM_CLIENT_MASTER, DIM_CLIENT_RATES, DIM_STAFF_ROSTER,
-// VW_JOB_CURRENT_STATE). Pure detection logic, read-only, no writes.
+// VW_JOB_CURRENT_STATE) — plus Check 11 (Script Properties store
+// usage, PQ-2). Pure detection logic, read-only, no writes.
 // Each check function returns Object[] in the shared issue shape (see
 // DataIntegrityMonitor.gs header for the contract). Called by
 // runDataIntegrityChecks() in DataIntegrityMonitor.gs — same global
@@ -419,4 +420,36 @@ function checkVwStateIntegrity_() {
   }
 
   return issues;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Check 11 — Script Properties store usage (HIGH ≥80% / MEDIUM ≥70%)
+//
+// IdempotencyEngine keys share Apps Script's 512K Script Properties
+// quota with secrets and config. When it fills, idempotency marks fail
+// open (2026-07-22 and 2026-11-11). The nightly 02:00 prune
+// (IdempotencyPruneJob.gs) keeps it bounded; this check surfaces drift
+// in the daily (HIGH) / weekly (MEDIUM) digests. Usage is also logged
+// every run so the % is visible in _SYS_LOGS even when below threshold.
+// ─────────────────────────────────────────────────────────────
+
+/** @returns {Object[]} 0 or 1 issue in the shared issue shape. */
+function checkIdempotencyStoreUsage_() {
+  var u = IdempotencyEngine.getStoreUsage();
+  Logger.info('IDEMPOTENCY_STORE_USAGE', { module: 'DataIntegrityMonitor', usage: u });
+
+  var severity = u.pct >= 80 ? DIM_SEVERITY_.HIGH : u.pct >= 70 ? DIM_SEVERITY_.MEDIUM : null;
+  if (!severity) return [];
+
+  return [{
+    check:    'CHECK_11_PROPERTIES_STORE_USAGE',
+    severity: severity,
+    category: 'PROPERTIES_STORE_USAGE',
+    message:  'Script Properties store is ' + u.pct + '% full (' + u.chars + ' / 512000 chars, ' +
+              u.idemKeys + ' idempotency keys of ' + u.keys + ' properties).',
+    data:     u,
+    recommendedAction: 'Run previewIdempotencyPrune() (IdempotencyPruneJob.gs) and confirm the 02:00 ' +
+                       'runIdempotencyPrune trigger is installed (runListTriggers). If legacy unstamped ' +
+                       'keys remain, run migrateLegacyIdemKeys() (dry run) and review.'
+  }];
 }
