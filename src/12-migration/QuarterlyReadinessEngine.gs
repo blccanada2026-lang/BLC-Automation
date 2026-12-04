@@ -95,8 +95,8 @@ var QuarterlyReadinessEngine = (function () {
     var qPid   = period.year + '-' + period.quarter;
 
     // ── 1. Ratings completeness — via the REAL functions computeBonuses_ uses ──
-    var qStart     = QuarterlyBonusEngine.quarterDateRange_(period.quarter, period.year).start;
-    var staffCache = QuarterlyBonusEngine.buildStaffCache_(QuarterlyBonusEngine.toIsoDate_(qStart));
+    // Same staff list the bonus run uses (quarter start + mid-quarter joiners).
+    var staffCache = QuarterlyBonusEngine.buildQuarterStaffCache_(period.quarter, period.year);
     var ratings    = QuarterlyBonusEngine.getInternalRatings_(qPid);
 
     var RELEVANT_ROLES = { DESIGNER: true, QC: true, QC_REVIEWER: true, TEAM_LEAD: true, PM: true };

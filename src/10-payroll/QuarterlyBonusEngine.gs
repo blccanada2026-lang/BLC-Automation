@@ -152,6 +152,49 @@ var QuarterlyBonusEngine = (function () {
   // value being string-matched. Tab names aren't Sheets cells and can't
   // be coerced by the number-format-inheritance mechanism. Left as-is.
   function aggregateQuarterHours_(quarter, year) {
+    var allRows = readQuarterWorkLogs_(quarter, year);
+
+    // Shared NET-hours aggregation — see WorkLogAggregation.gs. Excludes
+    // migrated historical rows (event_type-based — RESTORED here after
+    // this guard was deleted 2026-04-17→2026-05-28, commit 9f7222f, an
+    // unstated side effect of an unrelated actor_code fix) and correctly
+    // nets void/amendment corrections instead of double-counting them
+    // (ADR-WL-004 follow-up fix). Combining all three months' rows into
+    // one array before aggregating (rather than accumulating per-month)
+    // means a correction split across two of the quarter's three months
+    // still nets correctly — see WorkLogAggregation.gs's "KNOWN
+    // LIMITATION" note for the case this does NOT cover (a correction
+    // spanning a quarter boundary).
+    var netHours = aggregateNetWorkLogHours(allRows);
+
+    // Design hours only. Kept for the DEV regression/dry-run tools
+    // (AggregationFixDryRun.gs, PayrollHardeningRecompute.gs); the bonus
+    // run itself uses aggregateQuarterBonusHours_ below.
+    var hoursMap = {};
+    Object.keys(netHours).forEach(function (code) {
+      hoursMap[code] = netHours[code].design_hours;
+    });
+    return hoursMap;
+  }
+
+  /**
+   * Bonus hours = NET design_hours + qc_hours across the quarter's 3 months.
+   * CTO decision 2026-12-04 (Q3 2026 onward): QC/QC_REVIEWER hours count
+   * toward the bonus — without this, QC reviewers (DBS, RKU) earn 0.
+   * Same exclusions/netting as aggregateQuarterHours_.
+   * Returns: { person_code: hours }
+   */
+  function aggregateQuarterBonusHours_(quarter, year) {
+    var netHours = aggregateNetWorkLogHours(readQuarterWorkLogs_(quarter, year));
+    var hoursMap = {};
+    Object.keys(netHours).forEach(function (code) {
+      hoursMap[code] = Math.round((netHours[code].design_hours + netHours[code].qc_hours) * 100) / 100;
+    });
+    return hoursMap;
+  }
+
+  /** All FACT_WORK_LOGS rows from the quarter's 3 monthly partitions. */
+  function readQuarterWorkLogs_(quarter, year) {
     var periodIds = monthPeriodIds_(quarter, year);
     var allRows   = [];
 
@@ -168,27 +211,7 @@ var QuarterlyBonusEngine = (function () {
       }
       allRows = allRows.concat(rows);
     }
-
-    // Shared NET-hours aggregation — see WorkLogAggregation.gs. Excludes
-    // migrated historical rows (event_type-based — RESTORED here after
-    // this guard was deleted 2026-04-17→2026-05-28, commit 9f7222f, an
-    // unstated side effect of an unrelated actor_code fix) and correctly
-    // nets void/amendment corrections instead of double-counting them
-    // (ADR-WL-004 follow-up fix). Combining all three months' rows into
-    // one array before aggregating (rather than accumulating per-month)
-    // means a correction split across two of the quarter's three months
-    // still nets correctly — see WorkLogAggregation.gs's "KNOWN
-    // LIMITATION" note for the case this does NOT cover (a correction
-    // spanning a quarter boundary).
-    var netHours = aggregateNetWorkLogHours(allRows);
-
-    // QuarterlyBonusEngine's external contract is a FLAT { code: hours }
-    // map of design hours only — QC hours contribute nothing to bonus.
-    var hoursMap = {};
-    Object.keys(netHours).forEach(function (code) {
-      hoursMap[code] = netHours[code].design_hours;
-    });
-    return hoursMap;
+    return allRows;
   }
   /**
    * Computes QC error score per designer from VW_JOB_CURRENT_STATE.
@@ -349,8 +372,7 @@ var QuarterlyBonusEngine = (function () {
     // date-aware everywhere in this file rather than leaving one call site
     // on the old "whatever's current" behavior.
     var qParts     = qPid.split('-');
-    var qStart     = quarterDateRange_(qParts[1], parseInt(qParts[0], 10)).start;
-    var staffCache = buildStaffCache_(toIsoDate_(qStart));
+    var staffCache = buildQuarterStaffCache_(qParts[1], parseInt(qParts[0], 10));
     var result     = {};
     var ratees     = Object.keys(byRatee);
 
@@ -442,6 +464,8 @@ var QuarterlyBonusEngine = (function () {
         continue;
       }
 
+      // hoursMap = bonus hours (design + QC, aggregateQuarterBonusHours_).
+      // Stored in the existing design_hours column — no schema change.
       var designHours = hoursMap[code]    || 0;
       var errorScore  = (errorRates[code]  !== undefined) ? errorRates[code]  : 1.0;
       var clientScore = (clientScores[code] !== undefined) ? clientScores[code] : 0;
@@ -729,6 +753,28 @@ var QuarterlyBonusEngine = (function () {
     return cache;
   }
 
+  /**
+   * Staff list for a quarter: everyone valid at the quarter start (roles
+   * as of that date, Task 2 effective-dating), PLUS mid-quarter joiners —
+   * anyone absent at the start whose roster row as of the quarter's last
+   * day has effective_from inside the quarter. CTO decision 2026-12-04
+   * (MARV joined 2026-07-22 and was silently excluded from Q3).
+   * Eligibility is still decided by isEligible_ in computeBonuses_.
+   */
+  function buildQuarterStaffCache_(quarter, year) {
+    var range    = quarterDateRange_(quarter, year);
+    var startIso = toIsoDate_(range.start);
+    var endIso   = toIsoDate_(new Date(range.end.getTime() - 86400000));
+    var cache    = buildStaffCache_(startIso);
+    var atEnd    = buildStaffCache_(endIso);
+    Object.keys(atEnd).forEach(function (code) {
+      if (cache[code]) return;
+      var joined = atEnd[code].start_date;
+      if (joined && joined > startIso && joined <= endIso) cache[code] = atEnd[code];
+    });
+    return cache;
+  }
+
   // ============================================================
   // SECTION 8: PUBLIC ENTRY POINTS
   // ============================================================
@@ -753,8 +799,8 @@ var QuarterlyBonusEngine = (function () {
     // asOfDate = this quarter's start date — Task 2 effective-dating, the
     // supervisor-adjacent path (role/pm_code/supervisor_code resolved as of
     // the quarter being run, not "today").
-    var staffCache   = buildStaffCache_(toIsoDate_(quarterDateRange_(quarter, year).start));
-    var hoursMap     = aggregateQuarterHours_(quarter, year);
+    var staffCache   = buildQuarterStaffCache_(quarter, year);
+    var hoursMap     = aggregateQuarterBonusHours_(quarter, year);
     var errorRates   = getQcErrorRates_(quarter, year);
     var clientScores = getClientScores_(quarter, year);
     var ratings      = getInternalRatings_(qPid);
@@ -785,8 +831,8 @@ var QuarterlyBonusEngine = (function () {
     RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_VIEW);
 
     var qPid         = quarterPeriodId_(quarter, year);
-    var staffCache   = buildStaffCache_(toIsoDate_(quarterDateRange_(quarter, year).start));
-    var hoursMap     = aggregateQuarterHours_(quarter, year);
+    var staffCache   = buildQuarterStaffCache_(quarter, year);
+    var hoursMap     = aggregateQuarterBonusHours_(quarter, year);
     var errorRates   = getQcErrorRates_(quarter, year);
     var clientScores = getClientScores_(quarter, year);
     var ratings      = getInternalRatings_(qPid);
@@ -850,7 +896,14 @@ var QuarterlyBonusEngine = (function () {
     // Exposed 2026-12-04 — same precedent — so Q2FlatClientScoreFixer.gs
     // verifies its rows through the REAL client-score aggregation the bonus
     // run uses. Export only; no logic change.
-    getClientScores_:    getClientScores_
+    getClientScores_:    getClientScores_,
+
+    // Exposed 2026-12-04 — same precedent — Q3 bonus decisions (QC hours
+    // count; mid-quarter joiners included). QuarterlyReadinessEngine and
+    // Q3FlatScoreFixer use the REAL staff list / hours / eligibility.
+    buildQuarterStaffCache_:     buildQuarterStaffCache_,
+    aggregateQuarterBonusHours_: aggregateQuarterBonusHours_,
+    isEligible_:                 isEligible_
   };
 
 }());
@@ -1955,7 +2008,7 @@ function runSendBonusLetters(quarterPeriodId) {
       '      </tr>',
       '    </thead>',
       '    <tbody>',
-      '      <tr style="border-bottom:1px solid #eee;"><td style="padding:9px 12px;">Design Hours</td><td style="text-align:right;padding:9px 12px;">' + designHours.toFixed(2) + ' hrs</td><td style="text-align:right;padding:9px 12px;color:#888;">—</td></tr>',
+      '      <tr style="border-bottom:1px solid #eee;"><td style="padding:9px 12px;">Bonus Hours (design + QC)</td><td style="text-align:right;padding:9px 12px;">' + designHours.toFixed(2) + ' hrs</td><td style="text-align:right;padding:9px 12px;color:#888;">—</td></tr>',
       '      <tr style="border-bottom:1px solid #eee;"><td style="padding:9px 12px;">Error Rate Score</td><td style="text-align:right;padding:9px 12px;">' + (errorScore * 100).toFixed(1) + '%</td><td style="text-align:right;padding:9px 12px;color:#555;">40%</td></tr>',
       '      <tr style="' + raterBorderStyle + ';"><td style="padding:9px 12px;">Performance Rating</td><td style="text-align:right;padding:9px 12px;">' + (ratingScore * 100).toFixed(1) + '%</td><td style="text-align:right;padding:9px 12px;color:#555;">30%</td></tr>',
       raterSubRows,
