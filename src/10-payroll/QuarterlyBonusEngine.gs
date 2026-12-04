@@ -185,12 +185,22 @@ var QuarterlyBonusEngine = (function () {
    * Returns: { person_code: hours }
    */
   function aggregateQuarterBonusHours_(quarter, year) {
+    if (!appliesQ3RulesFrom2026_(quarter, year)) return aggregateQuarterHours_(quarter, year);
     var netHours = aggregateNetWorkLogHours(readQuarterWorkLogs_(quarter, year));
     var hoursMap = {};
     Object.keys(netHours).forEach(function (code) {
       hoursMap[code] = Math.round((netHours[code].design_hours + netHours[code].qc_hours) * 100) / 100;
     });
     return hoursMap;
+  }
+
+  /**
+   * The 2026-12-04 rule changes (QC hours count; mid-quarter joiners) apply
+   * from Q3 2026 onward only — earlier quarters were paid under the old
+   * rules, so their previews/readiness/supersedes must not change.
+   */
+  function appliesQ3RulesFrom2026_(quarter, year) {
+    return (year * 10 + parseInt(String(quarter).replace('Q', ''), 10)) >= 20263;
   }
 
   /** All FACT_WORK_LOGS rows from the quarter's 3 monthly partitions. */
@@ -766,6 +776,7 @@ var QuarterlyBonusEngine = (function () {
     var startIso = toIsoDate_(range.start);
     var endIso   = toIsoDate_(new Date(range.end.getTime() - 86400000));
     var cache    = buildStaffCache_(startIso);
+    if (!appliesQ3RulesFrom2026_(quarter, year)) return cache;
     var atEnd    = buildStaffCache_(endIso);
     Object.keys(atEnd).forEach(function (code) {
       if (cache[code]) return;

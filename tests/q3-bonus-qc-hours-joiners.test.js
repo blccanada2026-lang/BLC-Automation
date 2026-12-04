@@ -97,6 +97,20 @@ describe('buildQuarterStaffCache_', () => {
   });
 });
 
+describe('rule changes apply from Q3 2026 only', () => {
+  test('Q2 2026: design-only hours, no joiners', () => {
+    mocks.store['FACT_WORK_LOGS|2026-06'] = [wl('RKU', 'QC_REVIEWER', 75), wl('RKU', 'DESIGNER', 0.75)];
+    mocks.store['DIM_STAFF_ROSTER'].push(staff('NEWQ2', 'DESIGNER', 'BCH', 'SGO', '2026-05-10'));
+    expect(QuarterlyBonusEngine.aggregateQuarterBonusHours_('Q2', 2026).RKU).toBe(0.75);
+    expect(QuarterlyBonusEngine.buildQuarterStaffCache_('Q2', 2026).NEWQ2).toBeUndefined();
+  });
+
+  test('Q4 2026 and 2027 keep the new rules', () => {
+    mocks.store['FACT_WORK_LOGS|2027-01'] = [wl('RKU', 'QC_REVIEWER', 5)];
+    expect(QuarterlyBonusEngine.aggregateQuarterBonusHours_('Q1', 2027).RKU).toBe(5);
+  });
+});
+
 describe('Q3FlatScoreFixer', () => {
   test('dry run plans engine-shaped ratings + feedback and writes nothing', () => {
     const r = runQ3FlatScores();
