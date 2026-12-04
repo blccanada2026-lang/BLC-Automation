@@ -845,7 +845,12 @@ var QuarterlyBonusEngine = (function () {
     // re-derivation that could drift from QUARTER_MONTHS.
     getInternalRatings_: getInternalRatings_,
     toIsoDate_:          toIsoDate_,
-    monthPeriodIds_:     monthPeriodIds_
+    monthPeriodIds_:     monthPeriodIds_,
+
+    // Exposed 2026-12-04 — same precedent — so Q2FlatClientScoreFixer.gs
+    // verifies its rows through the REAL client-score aggregation the bonus
+    // run uses. Export only; no logic change.
+    getClientScores_:    getClientScores_
   };
 
 }());

@@ -298,7 +298,7 @@ var ClientFeedback = (function () {
     var agg = {};
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
-      if (String(row.period_id || '') !== periodId) continue;
+      if (normalizePeriodId_(row.period_id) !== periodId) continue;
       var code = String(row.designer_code || '').trim();
       if (!code) continue;
       if (!agg[code]) agg[code] = { total: 0, count: 0, clients: [] };
@@ -355,6 +355,23 @@ var ClientFeedback = (function () {
   // ============================================================
   // PRIVATE HELPERS
   // ============================================================
+
+  /**
+   * period_id cell → 'YYYY-MM'. PROD FACT_CLIENT_FEEDBACK.period_id is
+   * Date-formatted (yyyy-mm), so Sheets stores '2026-04' as 1 Apr 2026 and
+   * DAL returns a Date — String(Date) never equalled '2026-04', so every
+   * row was silently skipped (found 2026-12-04; Q1 needed a manual proxy
+   * for the same reason). The +1 day keeps the 1st of the month inside its
+   * month if the script and spreadsheet time zones differ.
+   */
+  function normalizePeriodId_(val) {
+    if (val instanceof Date) {
+      if (isNaN(val.getTime())) return '';
+      var shifted = new Date(val.getTime() + 86400000);
+      return Utilities.formatDate(shifted, Session.getScriptTimeZone(), 'yyyy-MM-dd').slice(0, 7);
+    }
+    return String(val || '').trim();
+  }
 
   /**
    * "2026-04" → "Q2 2026"
@@ -958,6 +975,7 @@ var ClientFeedback = (function () {
     getFeedbackSummary:      getFeedbackSummary,
     getFeedbackStatus:       getFeedbackStatus,
     buildQuarterLabel:       buildQuarterLabel_,
+    normalizePeriodId:       normalizePeriodId_,
 
     // Exposed 2026-07-14 despite the trailing-underscore "private" naming
     // convention (same precedent as BillingEngine.parseSemiMonthlyPeriod_,
