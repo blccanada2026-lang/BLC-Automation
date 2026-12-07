@@ -65,6 +65,14 @@ test('CEO rates a designer whose pm_code is the CEO — written', () => {
   expect(written()[0]).toMatchObject({ rater_code: 'CEO1', ratee_code: 'DCE' });
 });
 
+test("PROD shape: pm_code is the roster CEO row code ('CEO') while the CEO logs in as a different code (RAJ)", () => {
+  mocks.RBAC.resolveActor = (e) => ({ email: e, role: 'CEO', personCode: 'RAJ' });
+  mocks.store.DIM_STAFF_ROSTER.push(staff('CEO', 'CEO', '', ''), staff('DCR', 'DESIGNER', '', 'CEO'));
+  rate('test-ceo@test.blc.internal', 'DCR');
+  expect(written()[0]).toMatchObject({ rater_code: 'RAJ', ratee_code: 'DCR' });
+  expect(() => rate('test-ceo@test.blc.internal', 'DS1')).toThrow(/not authorized/);   // pm PM1, not CEO
+});
+
 test('CEO still rates TLs (normal CEO list)', () => {
   rate('test-ceo@test.blc.internal', 'TL1');
   expect(written()).toHaveLength(1);
