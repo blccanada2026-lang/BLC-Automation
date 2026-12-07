@@ -78,7 +78,7 @@ var PortalData = (function () {
       jobs:            jobs,
       stats:           stats,
       perms:           perms,
-      staffNameMap:    buildStaffNameMap_(),
+      staffNameMap:    scopedStaffNameMap_(actor, jobs),
       paystub_pending: paystubPending
     });
   }
@@ -160,18 +160,6 @@ var PortalData = (function () {
       if (cc) accounts[cc] = true;
     }
     return accounts;
-  }
-
-  function buildStaffNameMap_() {
-    var map = {};
-    try {
-      var rows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' });
-      for (var i = 0; i < rows.length; i++) {
-        var code = String(rows[i].person_code || '').trim().toUpperCase();
-        if (code) map[code] = String(rows[i].name || '').trim();
-      }
-    } catch (e) { /* fail open */ }
-    return map;
   }
 
   function loadJobs_(actor) {
@@ -285,6 +273,34 @@ var PortalData = (function () {
   // ============================================================
   // SECTION 3b: buildStaffNameMap_
   // ============================================================
+
+  /**
+   * Security B4 (2026-12-07): the staffNameMap sent to the browser.
+   * The full map (every active person's code AND email -> name) used to
+   * go to every portal user. The only client consumer is the leader
+   * workload panel (PortalView renderWorkloadPanel), which looks up the
+   * allocated_to of jobs already in the user's scoped job list. So the
+   * map is limited to the user themself plus the allocated_to keys of
+   * their visible jobs — identical UI output, no staff directory leak.
+   * Keys are copied exactly (no case folding) to keep the panel's
+   * "skip if not in map" filter behaving as before.
+   *
+   * @param {Object}   actor
+   * @param {Object[]} jobs   Scope-filtered jobs from loadJobs_
+   * @returns {Object}
+   */
+  function scopedStaffNameMap_(actor, jobs) {
+    var full = buildStaffNameMap_();
+    var out  = {};
+    function add(key) {
+      key = String(key || '').trim();
+      if (key && Object.prototype.hasOwnProperty.call(full, key)) out[key] = full[key];
+    }
+    add(actor.personCode);
+    add(String(actor.email || '').toLowerCase());
+    for (var i = 0; i < (jobs || []).length; i++) add(jobs[i].allocated_to);
+    return out;
+  }
 
   /** Returns { personCode: displayName, email: displayName } for all staff. Fails silently. */
   function buildStaffNameMap_() {
@@ -1566,7 +1582,7 @@ var PortalData = (function () {
       jobs:              jobs,
       stats:             stats,
       perms:             perms,
-      staffNameMap:      buildStaffNameMap_(),
+      staffNameMap:      scopedStaffNameMap_(targetActor, jobs),
       my_hours:          myHours,
       previewMode:       true,
       previewPersonCode: targetPersonCode
