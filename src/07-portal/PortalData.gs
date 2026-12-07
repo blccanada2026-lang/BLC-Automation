@@ -907,8 +907,14 @@ var PortalData = (function () {
     var rateeInfo  = rateesFor_(actor, qPid, rosterRows);
     var onList     = rateeInfo.ratees.some(function (r) { return r.person_code === rateeCode; });
     var rateeRow   = rateeInfo.resolved[rateeCode];
-    var ceoAsPm    = actor.role === 'CEO' && !!rateeRow &&
-                     String(rateeRow.pm_code || '').trim() === String(actor.personCode || '').trim();
+    // pm_code may name the CEO by the CEO's own actor code (e.g. RAJ) or by
+    // the roster's CEO row code (PROD: DBG/AR001 have pm_code 'CEO' while
+    // the CEO login resolves to personCode 'RAJ') — accept either.
+    var pmCode     = rateeRow ? String(rateeRow.pm_code || '').trim() : '';
+    var pmRow      = pmCode ? rateeInfo.resolved[pmCode] : null;
+    var ceoAsPm    = actor.role === 'CEO' && !!pmCode &&
+                     (pmCode === String(actor.personCode || '').trim() ||
+                      (!!pmRow && String(pmRow.role || '').toUpperCase().trim() === 'CEO'));
     if (!onList && !ceoAsPm) {
       Logger.warn('QB_RATING_UNAUTHORIZED', { module: 'PortalData',
         rater: actor.personCode, rater_role: actor.role, ratee: rateeCode, period: qPid });
