@@ -15,7 +15,7 @@
 //   testQCHandler_duplicate()
 //
 // Test actors:
-//   DESIGNER (QC_SUBMIT allowed)  : designer@blclotus.com  (TH_DESIGNER_EMAIL)
+//   DESIGNER (QC_SUBMIT allowed)  : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
 //   Unknown  (no RBAC entry)      : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL)
 //
 // Starting state: IN_PROGRESS (via thSetupInProgressJob_())
@@ -535,9 +535,9 @@ function runQCHandlerTests() {
 //   testQCHandler_flowC_clientSent()
 //
 // Actor map:
-//   Flow A (QC_SUBMIT permission)  : TH_DESIGNER_EMAIL (designer@blclotus.com)
-//   Flow B (QC_APPROVE permission) : TH_QC_EMAIL       (qc@blclotus.com)
-//   Flow C (QC_SUBMIT permission)  : TH_DESIGNER_EMAIL (designer@blclotus.com)
+//   Flow A (QC_SUBMIT permission)  : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
+//   Flow B (QC_APPROVE permission) : TH_QC_EMAIL       (test-qc@test.blc.internal)
+//   Flow C (QC_SUBMIT permission)  : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
 //
 // Setup chain:
 //   thSetupQCReviewJob_(tag)  → IN_PROGRESS → QC_REVIEW (via thSetupInProgressJob_ + Flow A)
