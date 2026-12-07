@@ -904,6 +904,15 @@ function portal_getMyRatees(quarterPeriodId, raterCode, raterToken) {
   // Do not replace with PortalAuth.resolveEmail(ptoken): this page is accessed
   // directly from emailed rating links, not the main portal flow — raters have
   // no portal capability token (ptoken) to present.
+  //
+  // Security review B1 (2026-12-07) — NOT a vulnerability, by design:
+  //   - Session.getActiveUser() is set by Google server-side, never by the
+  //     client. In this execute-as-owner web app it is either the true
+  //     signed-in owner/same-domain email or '' — it cannot be spoofed.
+  //   - It is exactly step 1 of PortalAuth.resolveEmail(); the HMAC
+  //     raterToken (scoped to raterCode + quarter) replaces ptoken as step 2.
+  //   - '' with no valid token throws; nothing falls back to a typed email.
+  //   Same reasoning covers portal_getMyRateesAs and portal_submitRating.
   var email = Session.getActiveUser().getEmail() || '';
   return PortalData.getMyRatees(email, quarterPeriodId, raterCode || null, raterToken || null);
 }
