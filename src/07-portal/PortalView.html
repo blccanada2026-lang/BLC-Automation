@@ -4086,6 +4086,94 @@ function loadLeaderDashboard() {
   if (_data && _data.perms && _data.perms.isLeader) loadFeedbackStatus();
 }
 
+function buildTeamHoursRow_(row) {
+  var tr = document.createElement('tr');
+  var nameCell = document.createElement('td');
+  nameCell.textContent = row.name || row.person_code;
+  nameCell.style.fontWeight = '600';
+  tr.appendChild(nameCell);
+  [row.design_hours, row.qc_hours, row.total_hours].forEach(function(v) {
+    var td = document.createElement('td');
+    td.textContent = (v || 0).toFixed(1);
+    tr.appendChild(td);
+  });
+  return tr;
+}
+
+// CEO/PM Team Hours: one collapsible section per TL (same pattern as
+// renderJobsGrouped_). Group key = the person's roster supervisor_code,
+// except that anyone who supervises someone else in the list heads their
+// own section (so "BCH's team" includes BCH). Sections sorted by subtotal
+// descending; people with no supervisor go in a last "No supervisor" section.
+function renderTeamHoursGrouped_(rows, tbody) {
+  var NONE = '';
+  var heads = {}, names = {};
+  rows.forEach(function(r) {
+    if (r.supervisor_code) { heads[r.supervisor_code] = true; names[r.supervisor_code] = r.supervisor_name || r.supervisor_code; }
+  });
+  rows.forEach(function(r) { if (heads[r.person_code]) names[r.person_code] = r.name || r.person_code; });
+
+  var groups = {}, order = [];
+  rows.forEach(function(r) {
+    var key = heads[r.person_code] ? r.person_code : (r.supervisor_code || NONE);
+    if (!groups[key]) { groups[key] = { rows: [], total: 0 }; order.push(key); }
+    groups[key].rows.push(r);
+    groups[key].total += r.total_hours || 0;
+  });
+  order.sort(function(a, b) {
+    if (a === NONE) return 1;
+    if (b === NONE) return -1;
+    return groups[b].total - groups[a].total;
+  });
+
+  order.forEach(function(key) {
+    var g = groups[key];
+    g.rows.sort(function(a, b) { return (b.total_hours || 0) - (a.total_hours || 0); });
+
+    var headerRow = document.createElement('tr');
+    headerRow.style.cssText = 'cursor:pointer;background:linear-gradient(90deg,#f1f5f9,#e8eef6);border-top:2px solid var(--c-border);';
+
+    var labelTd = document.createElement('td');
+    labelTd.colSpan = 3;
+    labelTd.style.cssText = 'padding:10px 14px;font-weight:600;font-size:13px;';
+    var arrow = document.createElement('span');
+    arrow.textContent = '▶';
+    arrow.style.cssText = 'font-size:10px;color:var(--c-muted);display:inline-block;transition:transform 0.15s;margin-right:8px;';
+    var label = document.createElement('span');
+    label.textContent = key === NONE ? 'No supervisor' : (names[key] || key) + '’s team';
+    label.style.cssText = 'margin-right:8px;color:var(--c-primary);';
+    var countBadge = document.createElement('span');
+    countBadge.style.cssText = 'background:#e2e8f0;color:var(--c-text);border-radius:10px;padding:1px 8px;font-size:11px;font-weight:500;';
+    countBadge.textContent = g.rows.length + (g.rows.length === 1 ? ' person' : ' people');
+    labelTd.appendChild(arrow);
+    labelTd.appendChild(label);
+    labelTd.appendChild(countBadge);
+
+    var subTd = document.createElement('td');
+    subTd.style.cssText = 'padding:10px 14px;font-weight:700;';
+    subTd.textContent = g.total.toFixed(1);
+
+    headerRow.appendChild(labelTd);
+    headerRow.appendChild(subTd);
+
+    var detailRows = g.rows.map(function(r) {
+      var tr = buildTeamHoursRow_(r);
+      tr.style.display = 'none';
+      return tr;
+    });
+
+    var expanded = false;
+    headerRow.addEventListener('click', function() {
+      expanded = !expanded;
+      arrow.style.transform = expanded ? 'rotate(90deg)' : '';
+      detailRows.forEach(function(tr) { tr.style.display = expanded ? '' : 'none'; });
+    });
+
+    tbody.appendChild(headerRow);
+    detailRows.forEach(function(tr) { tbody.appendChild(tr); });
+  });
+}
+
 function renderLeaderDashboard(data) {
   document.getElementById('dash-period').textContent = data.period_id || '—';
 
@@ -4113,20 +4201,13 @@ function renderLeaderDashboard(data) {
     tbl.appendChild(thead);
 
     var tbody = document.createElement('tbody');
-    data.team_hours.forEach(function(row) {
-      totalHrs += row.total_hours || 0;
-      var tr = document.createElement('tr');
-      var nameCell = document.createElement('td');
-      nameCell.textContent = row.name || row.person_code;
-      nameCell.style.fontWeight = '600';
-      tr.appendChild(nameCell);
-      [row.design_hours, row.qc_hours, row.total_hours].forEach(function(v) {
-        var td = document.createElement('td');
-        td.textContent = (v || 0).toFixed(1);
-        tr.appendChild(td);
-      });
-      tbody.appendChild(tr);
-    });
+    data.team_hours.forEach(function(row) { totalHrs += row.total_hours || 0; });
+    var dashRole = (_data && _data.actor && _data.actor.role) || '';
+    if (dashRole === 'CEO' || dashRole === 'PM') {
+      renderTeamHoursGrouped_(data.team_hours, tbody);
+    } else {
+      data.team_hours.forEach(function(row) { tbody.appendChild(buildTeamHoursRow_(row)); });
+    }
     tbl.appendChild(tbody);
     hoursBody.appendChild(tbl);
 

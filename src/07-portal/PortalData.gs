@@ -499,6 +499,11 @@ var PortalData = (function () {
 
     // ── 1. Load staff name map — ACTIVE staff only ───────────
     var staffNameMap  = {};
+    // person_code → supervisor_code from the CURRENT roster row (SCD-2:
+    // a supervisor change closes the old row with effective_to < today).
+    // Used by the CEO/PM Team Hours view to group people by TL.
+    var supervisorMap = {};
+    var todayIso      = new Date().toISOString().substring(0, 10);
     try {
       var staffRows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' });
       for (var s = 0; s < staffRows.length; s++) {
@@ -508,6 +513,8 @@ var PortalData = (function () {
         var code = String(sr.person_code || '').trim();
         if (!code) continue;
         staffNameMap[code] = String(sr.name || code);
+        var srTo = pdToIsoDate_(sr.effective_to);
+        if (!srTo || srTo >= todayIso) supervisorMap[code] = String(sr.supervisor_code || '').trim();
       }
     } catch (e) { /* table may not exist yet */ }
 
@@ -563,9 +570,12 @@ var PortalData = (function () {
       var qc     = Math.round(hentry.qc     * 100) / 100;
       var total  = Math.round((design + qc) * 100) / 100;
       if (total <= 0) continue; // net-zero or reversed entries — hide from display
+      var supCode = supervisorMap[hcode] || '';
       teamHours.push({
-        person_code:  hcode,
-        name:         staffNameMap[hcode],
+        person_code:     hcode,
+        name:            staffNameMap[hcode],
+        supervisor_code: supCode,
+        supervisor_name: supCode ? (staffNameMap[supCode] || supCode) : '',
         design_hours: design,
         qc_hours:     qc,
         total_hours:  total
