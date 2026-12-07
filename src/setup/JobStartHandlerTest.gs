@@ -15,7 +15,7 @@
 //   testJobStartHandler_duplicate()
 //
 // Test actors:
-//   DESIGNER (JOB_START allowed)  : designer@blclotus.com  (TH_DESIGNER_EMAIL)
+//   DESIGNER (JOB_START allowed)  : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
 //   Unknown  (no RBAC entry)      : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL)
 //
 // Starting state for all tests: ALLOCATED (via thSetupAllocatedJob_())

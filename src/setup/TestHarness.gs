@@ -297,7 +297,9 @@ function thSetupMinorFixJob_(tag) {
 //   runJobUpdateTests()          — suite  8    (~3 min)
 //   runQCHandlerFlowTests()      — suite  9    (~2 min)
 //   runQCReassignTests()         — suite  10   (~5.5 min, borderline — run solo)
-//   runWorkLogCorrectionTests()  — suite  11   (~1.5 min, estimated — run solo)
+//   runWorkLogCorrectionTests_batch1() — suite 11, tests 1–5  (run solo)
+//   runWorkLogCorrectionTests_batch2() — suite 11, tests 6–10 (run solo)
+//     (runWorkLogCorrectionTests() runs all 10 — exceeds 6 min on a slow DEV sheet)
 //   runQCFindingsPickerTests()   — suite  12   (~2 min, estimated)
 //
 // runV3HandlerTests() runs all 12 — only reliable on 30-min Workspace accounts.

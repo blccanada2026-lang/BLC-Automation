@@ -15,7 +15,7 @@
 //   testJobHoldHandler_duplicate()
 //
 // Test actors:
-//   PM (JOB_HOLD allowed)    : sarthakaespl@gmail.com  (TH_PM_EMAIL)
+//   PM (JOB_HOLD allowed)    : TH_PM_EMAIL (test-pm@test.blc.internal)
 //   Unknown (no RBAC entry)  : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL — resolves to DESIGNER, denied)
 //
 // Starting state for all tests: IN_PROGRESS (via thSetupInProgressJob_())

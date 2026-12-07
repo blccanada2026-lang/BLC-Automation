@@ -17,11 +17,11 @@
 //   testPortalData_getActiveDesigners()
 //
 // Test actors (from RBAC / DIM_STAFF_ROSTER):
-//   PM (assign-permitted) : sarty@blclotus.com  (SUITE_PM_EMAIL)
-//   DESIGNER (no assign)  : designer@blclotus.com  (SUITE_DESIGNER)
-//   CEO                   : ceo@blclotus.com  (SUITE_CEO_EMAIL)
+//   PM (assign-permitted) : SUITE_PM_EMAIL     (test-pm@test.blc.internal)
+//   DESIGNER (no assign)  : SUITE_DESIGNER     (synthetic, DS1)
+//   CEO                   : SUITE_CEO_EMAIL    (= test-pm@test.blc.internal)
 //
-// Test person_code for assignment target: DS1 (designer@blclotus.com)
+// Test person_code for assignment target: DS1 (TH_DESIGNER_EMAIL)
 //   Must exist in DIM_STAFF_ROSTER as active=TRUE.
 //   Run seedTestStaff() from TestRunner.gs if DS1 is missing.
 // ============================================================

@@ -15,7 +15,7 @@
 //   testJobResumeHandler_duplicate()
 //
 // Test actors:
-//   PM (JOB_RESUME allowed)    : sarthakaespl@gmail.com  (TH_PM_EMAIL)
+//   PM (JOB_RESUME allowed)    : TH_PM_EMAIL (test-pm@test.blc.internal)
 //   Unknown  (no RBAC entry)      : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL)
 //
 // Starting state for all tests: ON_HOLD (via thSetupOnHoldJob_())

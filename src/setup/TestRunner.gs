@@ -684,7 +684,7 @@ function runTestJobStartE2E() {
   line_();
 
   // ── Phase 4: Start the job (as the designer) ────────────
-  info_('Phase 3: Starting job ' + jobNumber + ' as designer@blclotus.com…');
+  info_('Phase 3: Starting job ' + jobNumber + ' as ' + TEST_JOB_START_ACTOR + '…');
   var startResult = IntakeService.processSubmission({
     formType:       'JOB_START',
     submitterEmail: TEST_JOB_START_ACTOR,
@@ -776,7 +776,7 @@ function runTestWorkLogE2E() {
   var today = Utilities.formatDate(new Date(), 'America/Regina', 'yyyy-MM-dd');
   var result = IntakeService.processSubmission({
     formType:       'WORK_LOG',
-    submitterEmail: TEST_JOB_START_ACTOR,   // designer@blclotus.com
+    submitterEmail: TEST_JOB_START_ACTOR,   // test-designer@test.blc.internal
     payload:        {
       job_number: jobNumber,
       hours:      3,
@@ -868,7 +868,7 @@ function runTestQCE2E() {
   info_('Flow A: Designer submitting job for QC review…');
   var submitResult = IntakeService.processSubmission({
     formType:       'QC_SUBMIT',
-    submitterEmail: TEST_JOB_START_ACTOR,   // designer@blclotus.com
+    submitterEmail: TEST_JOB_START_ACTOR,   // test-designer@test.blc.internal
     payload:        { job_number: jobNumber, notes: 'E2E QC submit' },
     source:         'MANUAL'
   });
@@ -923,9 +923,12 @@ function runTestQCE2E() {
  * Run after runTestQCE2E() has produced a COMPLETED_BILLABLE job.
  */
 function runTestBillingRun() {
+  if (!Config.isDev()) {
+    throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
+  }
   header_('TEST: Billing Run');
 
-  var result = BillingEngine.runBillingRun('ceo@blclotus.com');
+  var result = BillingEngine.runBillingRun(TH_CEO_EMAIL);
 
   info_('processed:    ' + result.processed);
   info_('skipped:      ' + result.skipped);
@@ -959,11 +962,14 @@ function runTestBillingRun() {
  * Run after runTestWorkLogE2E() has produced work log hours.
  */
 function runTestPayrollRun() {
+  if (!Config.isDev()) {
+    throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
+  }
   header_('TEST: Payroll Run');
 
   seedTestStaff();
 
-  var result = PayrollEngine.runPayrollRun('ceo@blclotus.com');
+  var result = PayrollEngine.runPayrollRun(TH_CEO_EMAIL);
 
   info_('processed:  ' + result.processed);
   info_('skipped:    ' + result.skipped);
@@ -1318,18 +1324,18 @@ function setupPortalUrl() {
 //
 // Run from Apps Script editor: runAllTests()
 //
-// Actors used (from RBAC.MOCK_ACTOR_MAP):
-//   CEO/PM:     sarty@blclotus.com       (PM role — JOB_CREATE allowed)
-//   Designer:   designer@blclotus.com    (DS1)
-//   QC:         qc@blclotus.com          (QC1)
-//   CEO only:   ceo@blclotus.com         (for payroll/bonus)
+// Actors used (synthetic, DEV-only via RBAC getDevTestActors_()):
+//   CEO/PM:     SUITE_PM_EMAIL / SUITE_CEO_EMAIL  (PM role — JOB_CREATE allowed)
+//   Designer:   TH_DESIGNER_EMAIL / TEST_JOB_START_ACTOR  (DS1)
+//   QC:         TH_QC_EMAIL                        (QC1)
+//   CEO only:   TH_CEO_EMAIL                       (for payroll/billing)
 //   Unknown:    unknown@notinrbac.com    (should fail RBAC)
 // ============================================================
 
 // ── Shared test constants ───────────────────────────────────
 // Synthetic — resolved only via getDevTestActors_() in RBAC.gs (gated
-// on Config.isDev()). Was sarthakaespl@gmail.com / designer@blclotus.com /
-// qc@blclotus.com (real PROD identities) + client_code 'NORSPAN' (a
+// on Config.isDev()). Was Sarty's real PM email plus the old real
+// designer and QC company addresses (real PROD identities) + a real client_code (a
 // real client) until 2026-07-08 — a third, independent copy of the
 // same pollution problem found in TestHarness.gs's TH_* and this
 // file's own TEST_ACTOR_EMAIL/TEST_JOB_PAYLOAD. SUITE_CEO_EMAIL is
