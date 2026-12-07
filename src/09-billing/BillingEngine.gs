@@ -929,6 +929,42 @@ function runBillingRunLive_06A() {
   console.log('BILLING RESULT: ' + JSON.stringify(result, null, 2));
 }
 
+// ── November 2026 runners (2026-11A = Nov 1–15, 2026-11B = Nov 16–30) ──
+// Order per period: pre-billing report → dry run → review totals → live.
+
+function billingDryRun_(periodId) {
+  var actorEmail = 'raj.nair@bluelotuscanada.ca';
+  Logger.info('BILLING_DRY_RUN_MANUAL', { actor: actorEmail, period: periodId });
+  var result = BillingEngine.runBillingRun(actorEmail, { periodId: periodId, dryRun: true });
+  Logger.info('BILLING_DRY_RUN_RESULT', { result: JSON.stringify(result) });
+  console.log('DRY RUN RESULT (' + periodId + '): ' + JSON.stringify(result, null, 2));
+}
+
+function billingLive_(periodId) {
+  var actorEmail = 'raj.nair@bluelotuscanada.ca';
+  var result = BillingEngine.runBillingRun(actorEmail, { periodId: periodId });
+  Logger.info('BILLING_MANUAL_RESULT', { result: JSON.stringify(result) });
+  console.log('BILLING RESULT (' + periodId + '): ' + JSON.stringify(result, null, 2));
+}
+
+/** Pre-billing gate report for 2026-11A (Nov 1–15). Read-only. */
+function runPreBillingReport_11A() { runPreBillingReport('2026-11A'); }
+
+/** Dry run: computes billing for 2026-11A (Nov 1–15), writes nothing. */
+function runBillingRunDryRun_11A() { billingDryRun_('2026-11A'); }
+
+/** Live billing run for 2026-11A. Run the report and dry run first. */
+function runBillingRunLive_11A() { billingLive_('2026-11A'); }
+
+/** Pre-billing gate report for 2026-11B (Nov 16–30). Read-only. */
+function runPreBillingReport_11B() { runPreBillingReport('2026-11B'); }
+
+/** Dry run: computes billing for 2026-11B (Nov 16–30), writes nothing. */
+function runBillingRunDryRun_11B() { billingDryRun_('2026-11B'); }
+
+/** Live billing run for 2026-11B. Run the report and dry run first. */
+function runBillingRunLive_11B() { billingLive_('2026-11B'); }
+
 /**
  * Diagnostic: shows per-client, per-event-type hour breakdown for June 1-15.
  * Run this to identify why client totals differ from expected values.
