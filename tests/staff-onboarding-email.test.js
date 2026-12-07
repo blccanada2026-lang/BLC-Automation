@@ -169,3 +169,100 @@ describe('StaffOnboarding.onboardStaff() — onboarding email wiring', () => {
     expect(emailCalls).toEqual([]);
   });
 });
+
+describe('StaffOnboarding.bulkOnboardStaff() — welcome email wiring + 50-email cap', () => {
+  const { installV3StaffMocks } = require('./gas-v3-staff-mocks');
+  let mocks, emailCalls, warnings;
+
+  function importRow(i) {
+    return { person_code: 'TBULK' + i, name: 'Bulk ' + i, email: 'test-bulk' + i + '@test.blc.internal',
+             role: 'DESIGNER', pay_currency: 'INR', pay_design: 100, pay_qc: 0,
+             effective_from: '2026-12-01', import_status: '' };
+  }
+
+  beforeEach(() => {
+    mocks = installV3StaffMocks();
+    mocks.Config.TABLES.STG_STAFF_IMPORT = 'STG_STAFF_IMPORT';
+    global.HealthMonitor = { isApproachingLimit: () => false };
+    warnings = [];
+    global.Logger.warn = function (code, data) { warnings.push({ code: code, data: data }); };
+    emailCalls = [];
+    global.sendNewStaffOnboardingEmail_ = function (personCode) { emailCalls.push(personCode); return true; };
+    loadSrc('../src/08-staff/StaffOnboarding.gs');
+  });
+
+  function seedImport(n) {
+    mocks.store.STG_STAFF_IMPORT = [];
+    for (let i = 1; i <= n; i++) mocks.store.STG_STAFF_IMPORT.push(importRow(i));
+  }
+
+  test('sends one welcome email per newly created staff member and reports the count', () => {
+    seedImport(3);
+    const r = StaffOnboarding.bulkOnboardStaff('test-ceo@test.blc.internal');
+    expect(r.created).toBe(3);
+    expect(emailCalls).toEqual(['TBULK1', 'TBULK2', 'TBULK3']);
+    expect(r.emails_sent).toBe(3);
+    expect(r.emails_skipped_quota).toBe(0);
+  });
+
+  test('no email for rows that already exist in the roster or were already imported', () => {
+    seedImport(3);
+    mocks.store.STG_STAFF_IMPORT[0].import_status = 'IMPORTED';
+    mocks.store.DIM_STAFF_ROSTER = [{ person_code: 'TBULK2', active: 'TRUE' }];
+    const r = StaffOnboarding.bulkOnboardStaff('test-ceo@test.blc.internal');
+    expect(emailCalls).toEqual(['TBULK3']);
+    expect(r.emails_sent).toBe(1);
+  });
+
+  test('stops emailing after 50 but keeps onboarding everyone, warning once', () => {
+    seedImport(53);
+    const r = StaffOnboarding.bulkOnboardStaff('test-ceo@test.blc.internal');
+    expect(r.created).toBe(53);
+    expect(emailCalls).toHaveLength(50);
+    expect(r.emails_sent).toBe(50);
+    expect(r.emails_skipped_quota).toBe(3);
+    const guard = warnings.filter(w => w.code === 'BULK_ONBOARD_EMAIL_QUOTA_GUARD');
+    expect(guard).toHaveLength(1);
+    expect(guard[0].data.message).toBe('Email quota guard: stopped sending welcome emails after 50, ' +
+      'remaining staff onboarded without email notification');
+    expect(guard[0].data.person_codes_without_email).toEqual(['TBULK51', 'TBULK52', 'TBULK53']);
+  });
+
+  test('an email that throws never fails the onboard, and is not counted as sent', () => {
+    seedImport(2);
+    global.sendNewStaffOnboardingEmail_ = function (pc) { if (pc === 'TBULK1') throw new Error('Gmail down'); return true; };
+    const r = StaffOnboarding.bulkOnboardStaff('test-ceo@test.blc.internal');
+    expect(r.created).toBe(2);
+    expect(r.errors).toBe(0);
+    expect(mocks.store.STG_STAFF_IMPORT.map(x => x.import_status)).toEqual(['IMPORTED', 'IMPORTED']);
+    expect(r.emails_sent).toBe(1);
+    expect(r.emails_failed).toBe(1);
+  });
+
+  test('a skipped/failed send (mailer returns false) is counted as failed, not sent', () => {
+    seedImport(1);
+    global.sendNewStaffOnboardingEmail_ = function () { return false; };
+    const r = StaffOnboarding.bulkOnboardStaff('test-ceo@test.blc.internal');
+    expect(r.emails_sent).toBe(0);
+    expect(r.emails_failed).toBe(1);
+  });
+});
+
+describe('sendNewStaffOnboardingEmail_ return value', () => {
+  beforeEach(() => {
+    global.DAL = { readWhere: (t, c) => c.person_code === 'OK1'
+      ? [{ person_code: 'OK1', name: 'Ok One', email: 'ok1@test.blc.internal', role: 'DESIGNER' }] : [] };
+    global.Config = { TABLES: { DIM_STAFF_ROSTER: 'DIM_STAFF_ROSTER' } };
+    global.Logger = { info() {}, warn() {}, error() {} };
+    global.PortalAuth = { buildPersonalLink: c => 'https://portal.example/?pt=' + c };
+    global.GmailApp = { sendEmail() {} };
+    loadSrc('../src/12-migration/OnboardingMailer.gs');
+    loadSrc('../src/08-staff/StaffOnboardingMailer.gs');
+  });
+  test('true when sent, false when skipped or failed', () => {
+    expect(sendNewStaffOnboardingEmail_('OK1')).toBe(true);
+    expect(sendNewStaffOnboardingEmail_('MISSING')).toBe(false);
+    global.GmailApp.sendEmail = () => { throw new Error('quota'); };
+    expect(sendNewStaffOnboardingEmail_('OK1')).toBe(false);
+  });
+});
