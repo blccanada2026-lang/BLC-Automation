@@ -87,7 +87,7 @@ var DAL = (function () {
     'STG_INTAKE_SBS':           ['SheetAdapter'],       // SBS job intake staging — status written back per row
     'FACT_CLIENT_FEEDBACK':     ['ClientFeedback', 'Q2FlatClientScoreFixer', 'Q3FlatScoreFixer'], // feedback scores — ClientFeedback handler; Q2/Q3 2026 flat-score CTO directives (one-off)
     'FACT_PERFORMANCE_RATINGS': ['PortalData', 'Q3FlatScoreFixer'], // TL/PM quarterly ratings — portal; Q3 2026 flat-rating CTO directive (one-off)
-    'FACT_QUARTERLY_BONUS':     ['QuarterlyBonusEngine', 'BonusPeriodEngine', 'Q2BonusVoidFixer'],   // quarterly + annual bonus calculations; BonusPeriodEngine = BonusPeriodCommit.gs's callerModule identity
+    'FACT_QUARTERLY_BONUS':     ['QuarterlyBonusEngine', 'BonusPeriodEngine', 'Q2BonusVoidFixer', 'Q2BonusRecalcFixer'],   // quarterly + annual bonus calculations; BonusPeriodEngine = BonusPeriodCommit.gs's callerModule identity; Q2BonusRecalcFixer = Q2 2026 recalc with real ratings (CTO 2026-12-07)
     'DIM_PRODUCT_RATES':        ['AdminEngine', 'MigrationEngine'],
     'DIM_SEQUENCE_COUNTERS':    ['JobCreateHandler', 'AdminEngine'],
     'REF_ACCOUNT_SUPERVISION':  ['AdminEngine', 'MigrationEngine', 'StaffOnboarding'],
