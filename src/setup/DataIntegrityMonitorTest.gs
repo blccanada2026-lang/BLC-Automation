@@ -736,7 +736,10 @@ function dimtSeedCheck6_() {
   DAL.appendRow(Config.TABLES.FACT_WORK_LOGS, {
     event_id:        eventId,
     job_number:      DIMT_JOB_PERIOD_,
-    period_id:       new Date(),  // malformed on purpose — a Date object, not 'YYYY-MM'
+    // malformed on purpose — BLANK, not 'YYYY-MM'. Was new Date(), but since
+    // 2026-12-07 the DAL normalizes Date period_ids to 'YYYY-MM' on read,
+    // so a Date no longer registers as malformed; blank still does.
+    period_id:       '',
     event_type:      Constants.EVENT_TYPES.WORK_LOG_SUBMITTED,
     timestamp:       new Date().toISOString(),
     actor_code:      TH_DESIGNER_CODE,
