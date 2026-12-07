@@ -202,8 +202,14 @@ var PortalData = (function () {
       //   2. jobs where this QC is the assigned qc_reviewer_code,
       //   3. QC_REVIEW jobs on a client account this QC is mapped to in
       //      REF_ACCOUNT_DESIGNER_MAP — the review queue they act on.
-      // QC action buttons (Review, Log Work) only appear on QC_REVIEW jobs,
-      // so no QC workflow loses its entry point.
+      // The QC review entry point (QC_REVIEW jobs) is kept. Deliberately lost
+      // on teammates' jobs: MINOR_FIX Log Work / Mark Sent, IN_PROGRESS Log
+      // Work / Checklist / Submit QC, and Hold — those belong to the
+      // allocated designer or their TL. PROD check 2026-12-07: all 89 of
+      // RKU's QC approvals Sep–Dec 2026 were on SBS (RKU's only mapped
+      // account), so the account rule matches real QC work.
+      // qc_reviewer_code is set only by QCReassignHandler; it is empty on
+      // every PROD row today, so clause 2 is dormant until reassign is used.
       var qcCode     = (actor.personCode || '').trim();
       var qcEmail    = (actor.email      || '').toLowerCase().trim();
       var qcAccounts = qcAccountCodes_(qcCode);
