@@ -913,8 +913,9 @@ function portal_getMyRatees(quarterPeriodId, raterCode, raterToken) {
   //     raterToken (scoped to raterCode + quarter) replaces ptoken as step 2.
   //   - '' with no valid token throws; nothing falls back to a typed email.
   //   Same reasoning covers portal_getMyRateesAs and portal_submitRating.
-  //   OPEN (authorization, not identity): PortalData.submitRating does not
-  //   check the ratee is in the rater's ratee list — fix pending CEO approval.
+  //   Authorization (separate from identity) is enforced in
+  //   PortalData.submitRating: the ratee must be on the rater's own ratee
+  //   list, or be a CEO-as-PM designer when the rater is CEO (B1 guard).
   var email = Session.getActiveUser().getEmail() || '';
   return PortalData.getMyRatees(email, quarterPeriodId, raterCode || null, raterToken || null);
 }

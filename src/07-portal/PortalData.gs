@@ -790,6 +790,20 @@ var PortalData = (function () {
       throw e;
     }
 
+    return JSON.stringify(rateesFor_(actor, quarterPeriodId, allStaff).ratees);
+  }
+
+  /**
+   * The ratee list for a rater — shared by getMyRatees (what the rating page
+   * shows) and submitRating's authorization guard (B1), so the two can never
+   * disagree.
+   *
+   * @param {Object}   actor            resolved rater { role, personCode }
+   * @param {string}   quarterPeriodId  'YYYY-Qn'
+   * @param {Object[]} allStaff         DIM_STAFF_ROSTER rows
+   * @returns {{ ratees: Object[], resolved: Object }}  resolved = person_code → roster row as of the rating date
+   */
+  function rateesFor_(actor, quarterPeriodId, allStaff) {
     // Task 2 (effective-dating): resolve each person_code to the ONE
     // DIM_STAFF_ROSTER row valid as of min(quarter end, today) — see
     // ratingAsOfDate_()'s own comment for the full business-rule
@@ -822,7 +836,7 @@ var PortalData = (function () {
         }
       }
     }
-    return JSON.stringify(ratees);
+    return { ratees: ratees, resolved: resolved };
   }
 
   // ============================================================
@@ -873,6 +887,24 @@ var PortalData = (function () {
 
     if (!rateeCode) throw new Error('PortalData.submitRating: ratee_code is required.');
     if (!qPid)      throw new Error('PortalData.submitRating: quarter_period_id is required.');
+
+    // ── Security B1 (2026-12-07): ratee must belong to this rater ──
+    // Allowed only if (a) rateeCode is on the rater's own ratee list (the
+    // same list getMyRatees shows), or (b) the rater is CEO and the ratee's
+    // pm_code is the CEO — the CEO acting as PM (e.g. DBG, AR001, DBS).
+    // Without this, any TL could overwrite any designer's TL score.
+    var rosterRows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' }) || [];
+    var rateeInfo  = rateesFor_(actor, qPid, rosterRows);
+    var onList     = rateeInfo.ratees.some(function (r) { return r.person_code === rateeCode; });
+    var rateeRow   = rateeInfo.resolved[rateeCode];
+    var ceoAsPm    = actor.role === 'CEO' && !!rateeRow &&
+                     String(rateeRow.pm_code || '').trim() === String(actor.personCode || '').trim();
+    if (!onList && !ceoAsPm) {
+      Logger.warn('QB_RATING_UNAUTHORIZED', { module: 'PortalData',
+        rater: actor.personCode, rater_role: actor.role, ratee: rateeCode, period: qPid });
+      throw new Error('PortalData.submitRating: ' + actor.personCode + ' is not authorized to rate ' +
+                      rateeCode + ' for ' + qPid + ' — they are not on your rating list.');
+    }
 
     var scores = [sq, ss, sc, si];
     for (var v = 0; v < scores.length; v++) {
