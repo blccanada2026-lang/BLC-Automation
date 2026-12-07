@@ -427,6 +427,19 @@ var DAL = (function () {
         obj[headers[i]] = (row[i] !== undefined) ? row[i] : '';
       }
     }
+    // period_id read fix (2026-12-07, PROJECT_MEMORY §3.4): Sheets turns a
+    // written 'YYYY-MM' string into a Date, and rewriting the cell just
+    // re-converts it — so normalize on READ, for every table, old and new
+    // rows alike. Only real Date values are touched; a text period_id that
+    // disagrees with its partition tab is left as-is (a D7 reconciliation
+    // signal, not something to hide). Month uses the script time zone
+    // (America/Regina, same as the sheet) — the same convention as the
+    // codebase's other toIsoDate_ helpers.
+    var pid = obj.period_id;
+    if (pid instanceof Date && !isNaN(pid.getTime())) {
+      var pm = String(pid.getMonth() + 1);
+      obj.period_id = pid.getFullYear() + '-' + (pm.length < 2 ? '0' + pm : pm);
+    }
     return obj;
   }
 
