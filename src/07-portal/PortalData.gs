@@ -162,6 +162,10 @@ var PortalData = (function () {
     return accounts;
   }
 
+  // Finished/terminal job states — not shown to QC on teammates' jobs (B3).
+  var QC_INACTIVE_STATES_ = { COMPLETED: true, COMPLETED_BILLABLE: true, INVOICED: true,
+                              VOIDED: true, CANCELLED: true };
+
   function loadJobs_(actor) {
     var allRows;
     try {
@@ -198,18 +202,18 @@ var PortalData = (function () {
       // Security B3 (2026-12-07). Was: every job allocated to anyone who
       // shares an account with this QC (buildTeamCodes_) — on any client,
       // in any state (RKU: 1,582 jobs across 5 clients). Now only:
-      //   1. jobs allocated to this QC (they also design),
+      //   1. jobs allocated to this QC (they also design) — any state,
       //   2. jobs where this QC is the assigned qc_reviewer_code,
-      //   3. QC_REVIEW jobs on a client account this QC is mapped to in
-      //      REF_ACCOUNT_DESIGNER_MAP — the review queue they act on.
-      // The QC review entry point (QC_REVIEW jobs) is kept. Deliberately lost
-      // on teammates' jobs: MINOR_FIX Log Work / Mark Sent, IN_PROGRESS Log
-      // Work / Checklist / Submit QC, and Hold — those belong to the
-      // allocated designer or their TL. PROD check 2026-12-07: all 89 of
-      // RKU's QC approvals Sep–Dec 2026 were on SBS (RKU's only mapped
-      // account), so the account rule matches real QC work.
-      // qc_reviewer_code is set only by QCReassignHandler; it is empty on
-      // every PROD row today, so clause 2 is dormant until reassign is used.
+      //   3. ACTIVE jobs (not completed / invoiced / voided / cancelled) on
+      //      a client account this QC is mapped to in REF_ACCOUNT_DESIGNER_MAP.
+      //      Includes the QC_REVIEW queue AND teammates' in-progress jobs,
+      //      because QC staff log work on those (PROD 2026-12-07: 29 of RKU's
+      //      191 Sep–Dec work logs were on teammates' non-review SBS jobs).
+      // Lost: other clients' jobs and finished history on their accounts.
+      // PROD check: all 89 of RKU's Sep–Dec QC approvals were on SBS (their
+      // only mapped account). qc_reviewer_code is set only by
+      // QCReassignHandler and is empty on every PROD row today, so clause 2
+      // is a dormant hook until reassign is used.
       var qcCode     = (actor.personCode || '').trim();
       var qcEmail    = (actor.email      || '').toLowerCase().trim();
       var qcAccounts = qcAccountCodes_(qcCode);
@@ -218,7 +222,7 @@ var PortalData = (function () {
         var reviewer = String(row.qc_reviewer_code || '').trim();
         if (at === qcCode || (qcEmail && at.toLowerCase() === qcEmail)) return true;
         if (reviewer && reviewer === qcCode) return true;
-        return String(row.current_state || '').trim() === 'QC_REVIEW' &&
+        return QC_INACTIVE_STATES_[String(row.current_state || '').trim()] !== true &&
                qcAccounts[String(row.client_code || '').trim()] === true;
       });
     } else if (role === 'TEAM_LEAD') {
