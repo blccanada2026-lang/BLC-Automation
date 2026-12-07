@@ -94,7 +94,8 @@ var DAL = (function () {
 
     // ── Staging tables (Intake + Queue only) ────────────────
     'STG_RAW_INTAKE':        ['IntakeService'],
-    'STG_PROCESSING_QUEUE':  ['IntakeService', 'QueueProcessor', 'RetryManager', 'PortalData', 'DataSelfHealing'],
+    'STG_PROCESSING_QUEUE':  ['IntakeService', 'QueueProcessor', 'RetryManager', 'PortalData', 'DataSelfHealing',
+                              'ProcessingQueueCleanup'],
     'DEAD_LETTER_QUEUE':     ['DeadLetterHandler', 'QueueProcessor', 'DataIntegrityMonitorTest'],
 
     // ── FACT tables (handlers + migration only) ─────────────
