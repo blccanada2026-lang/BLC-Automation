@@ -432,13 +432,15 @@ var DAL = (function () {
     // re-converts it — so normalize on READ, for every table, old and new
     // rows alike. Only real Date values are touched; a text period_id that
     // disagrees with its partition tab is left as-is (a D7 reconciliation
-    // signal, not something to hide). Month uses the script time zone
-    // (America/Regina, same as the sheet) — the same convention as the
-    // codebase's other toIsoDate_ helpers.
+    // signal, not something to hide).
+    // The stored Date is the 1st of the month at midnight in the sheet's
+    // zone; +12h keeps it inside that month even if the script zone
+    // differs (same idea as ClientFeedback.normalizePeriodId_).
     var pid = obj.period_id;
     if (pid instanceof Date && !isNaN(pid.getTime())) {
-      var pm = String(pid.getMonth() + 1);
-      obj.period_id = pid.getFullYear() + '-' + (pm.length < 2 ? '0' + pm : pm);
+      var pd = new Date(pid.getTime() + 12 * 3600000);
+      var pm = String(pd.getMonth() + 1);
+      obj.period_id = pd.getFullYear() + '-' + (pm.length < 2 ? '0' + pm : pm);
     }
     return obj;
   }
