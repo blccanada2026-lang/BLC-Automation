@@ -141,6 +141,27 @@ var PortalData = (function () {
     return set;
   }
 
+  /**
+   * Client accounts a person is mapped to in REF_ACCOUNT_DESIGNER_MAP.
+   * @param {string} personCode
+   * @returns {Object}  { client_code: true, ... }
+   */
+  function qcAccountCodes_(personCode) {
+    var accounts = {};
+    var mapRows;
+    try {
+      mapRows = DAL.readAll(Config.TABLES.REF_ACCOUNT_DESIGNER_MAP, { callerModule: 'PortalData' }) || [];
+    } catch (e) {
+      mapRows = [];   // fail closed — no account-based QC_REVIEW visibility
+    }
+    for (var i = 0; i < mapRows.length; i++) {
+      if (String(mapRows[i].designer_code || '').trim() !== personCode) continue;
+      var cc = String(mapRows[i].client_code || '').trim();
+      if (cc) accounts[cc] = true;
+    }
+    return accounts;
+  }
+
   function buildStaffNameMap_() {
     var map = {};
     try {
@@ -186,19 +207,25 @@ var PortalData = (function () {
         return at === selfCode || at === selfEmail;
       });
     } else if (role === 'QC' || role === 'QC_REVIEWER') {
-      // TEAM scope via REF_ACCOUNT_DESIGNER_MAP — sees all designers on shared accounts
-      // PLUS own jobs and jobs where this actor is the assigned QC reviewer
-      var qcCode    = (actor.personCode || '').trim();
-      var qcEmail   = (actor.email      || '').toLowerCase();
-      var qcTeamCodes = buildTeamCodes_(qcCode);
-      qcTeamCodes[qcCode]   = true;
-      if (qcEmail) qcTeamCodes[qcEmail] = true;
+      // Security B3 (2026-12-07). Was: every job allocated to anyone who
+      // shares an account with this QC (buildTeamCodes_) — on any client,
+      // in any state (RKU: 1,582 jobs across 5 clients). Now only:
+      //   1. jobs allocated to this QC (they also design),
+      //   2. jobs where this QC is the assigned qc_reviewer_code,
+      //   3. QC_REVIEW jobs on a client account this QC is mapped to in
+      //      REF_ACCOUNT_DESIGNER_MAP — the review queue they act on.
+      // QC action buttons (Review, Log Work) only appear on QC_REVIEW jobs,
+      // so no QC workflow loses its entry point.
+      var qcCode     = (actor.personCode || '').trim();
+      var qcEmail    = (actor.email      || '').toLowerCase().trim();
+      var qcAccounts = qcAccountCodes_(qcCode);
       allRows = allRows.filter(function (row) {
         var at       = String(row.allocated_to     || '').trim();
         var reviewer = String(row.qc_reviewer_code || '').trim();
-        return qcTeamCodes[at] === true
-            || qcTeamCodes[at.toLowerCase()] === true
-            || reviewer === qcCode;
+        if (at === qcCode || (qcEmail && at.toLowerCase() === qcEmail)) return true;
+        if (reviewer && reviewer === qcCode) return true;
+        return String(row.current_state || '').trim() === 'QC_REVIEW' &&
+               qcAccounts[String(row.client_code || '').trim()] === true;
       });
     } else if (role === 'TEAM_LEAD') {
       // TEAM scope — jobs allocated to this TL themselves OR their direct reports.
