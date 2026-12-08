@@ -302,18 +302,16 @@ function thSetupMinorFixJob_(tag) {
 //     (runWorkLogCorrectionTests() runs all 10 — exceeds 6 min on a slow DEV sheet)
 //   runQCFindingsPickerTests()   — suite  12   (~2 min, estimated)
 //
-// runV3HandlerTests() runs all 12 — only reliable on 30-min Workspace accounts.
+// runV3HandlerTests() runs all 13 — only reliable on 30-min Workspace accounts.
+// Any single suite: runV3Suite<N>() (N = 1–10, 12, 13). Any range from code:
+// runV3HandlerTests(startFrom, endAt).
 
 /**
  * Suites 1–3: JobCreate, JobAssign, JobStart.
  * Confirmed ~4.5 min on a 6-minute account.
  */
 function runV3Tests_1to3() {
-  runSuiteGroup_('1–3', [
-    { name: '1 — JobCreateHandler',  fn: runJobCreateTests  },
-    { name: '2 — JobAssignHandler',  fn: runJobAssignTests  },
-    { name: '3 — JobStartHandler',   fn: runJobStartTests   }
-  ]);
+  runV3HandlerTests(1, 3);
 }
 
 /**
@@ -321,10 +319,7 @@ function runV3Tests_1to3() {
  * Estimated ~4 min on a 6-minute account.
  */
 function runV3Tests_4to5() {
-  runSuiteGroup_('4–5', [
-    { name: '4 — JobHoldHandler',    fn: runJobHoldTests    },
-    { name: '5 — JobResumeHandler',  fn: runJobResumeTests  }
-  ]);
+  runV3HandlerTests(4, 5);
 }
 
 /**
@@ -395,15 +390,9 @@ function runSuiteGroup_(label, suites) {
   thCleanupTestArtifacts_();
 }
 
-/**
- * Runs all 12 V3 handler test suites and prints a combined summary.
- * Each suite runner (runJobCreateTests, runJobStartTests, etc.) is
- * defined in its own *HandlerTest.gs file and returns {passed, failed}.
- * NOTE: likely times out on 6-minute accounts — use runV3Tests_1to5()
- * and runV3Tests_6to10() instead.
- */
-function runV3HandlerTests() {
-  runSuiteGroup_('1–12', [
+/** The V3 handler suites, in run order. Numbers are 1-based positions. */
+function v3HandlerSuites_() {
+  return [
     { name: '1 — JobCreateHandler',      fn: runJobCreateTests       },
     { name: '2 — JobAssignHandler',      fn: runJobAssignTests       },
     { name: '3 — JobStartHandler',       fn: runJobStartTests        },
@@ -417,8 +406,39 @@ function runV3HandlerTests() {
     { name: '11 — WorkLogCorrectionHandler', fn: runWorkLogCorrectionTests },
     { name: '12 — QC Findings Picker',   fn: runQCFindingsPickerTests },
     { name: '13 — SopUploadEngine',      fn: runSopUploadEngineTests }
-  ]);
+  ];
 }
+
+/**
+ * Runs V3 handler suites startFrom..endAt (1-based, inclusive). With no
+ * arguments runs all 13 — that exceeds the 6-minute limit on this account,
+ * so from the editor use the runV3Suite<N>() wrappers below instead.
+ * @param {number=} startFrom  first suite number (default 1)
+ * @param {number=} endAt      last suite number (default 13)
+ */
+function runV3HandlerTests(startFrom, endAt) {
+  var all  = v3HandlerSuites_();
+  var from = Math.max(1, Number(startFrom) || 1);
+  var to   = Math.min(all.length, Number(endAt) || all.length);
+  if (from > to) throw new Error('runV3HandlerTests: startFrom ' + from + ' > endAt ' + to);
+  runSuiteGroup_(from === to ? String(from) : from + '–' + to, all.slice(from - 1, to));
+}
+
+// One editor-runnable wrapper per suite (the editor can't pass arguments).
+// Each seeds test staff, runs one suite, prints a summary and cleans up.
+// Suite 11 alone exceeds 6 min — use runWorkLogCorrectionTests_batch1/2().
+function runV3Suite1()  { runV3HandlerTests(1, 1);   }
+function runV3Suite2()  { runV3HandlerTests(2, 2);   }
+function runV3Suite3()  { runV3HandlerTests(3, 3);   }
+function runV3Suite4()  { runV3HandlerTests(4, 4);   }
+function runV3Suite5()  { runV3HandlerTests(5, 5);   }
+function runV3Suite6()  { runV3HandlerTests(6, 6);   }
+function runV3Suite7()  { runV3HandlerTests(7, 7);   }
+function runV3Suite8()  { runV3HandlerTests(8, 8);   }
+function runV3Suite9()  { runV3HandlerTests(9, 9);   }
+function runV3Suite10() { runV3HandlerTests(10, 10); }
+function runV3Suite12() { runV3HandlerTests(12, 12); }
+function runV3Suite13() { runV3HandlerTests(13, 13); }
 
 // ── Test artifact cleanup ──────────────────────────────────────
 //

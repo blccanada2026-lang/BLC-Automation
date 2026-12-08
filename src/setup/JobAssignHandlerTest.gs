@@ -29,7 +29,11 @@
 // assertH_() and printResultsH_() are defined in TestHarness.gs (shared harness).
 
 // ── Constants ─────────────────────────────────────────────
-var T_PERIOD_ID     = '2026-06';
+// Must be the CURRENT month — JobAssignHandler writes FACT_JOB_EVENTS to
+// Identifiers.generateCurrentPeriodId(). Was hard-coded '2026-06', so the
+// FACT checks only passed in June 2026 (found 2026-12-08: empty partition
+// read → 'events found: (empty)'). Same source as TH_PERIOD_ID.
+var T_PERIOD_ID     = Identifiers.generateCurrentPeriodId();
 // Synthetic — resolved only via getDevTestActors_() in RBAC.gs. Was
 // sarthakaespl@gmail.com / designer@blclotus.com (real PROD identities)
 // until 2026-07-08 — a fourth independent copy of the same pollution
