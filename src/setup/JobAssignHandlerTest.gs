@@ -11,7 +11,7 @@
 //   testJobAssignHandler_happyPath()
 //   testJobAssignHandler_rbacDenial()
 //   testJobAssignHandler_invalidDesigner()
-//   testJobAssignHandler_wrongState()
+//   testJobAssignHandler_reassignAllocated()
 //   testJobAssignHandler_duplicate()
 //   testJobStartHandler_happyPath()
 //   testPortalData_getActiveDesigners()
@@ -294,14 +294,16 @@ function testJobAssignHandler_invalidDesigner() {
 }
 
 // ============================================================
-// TEST 4 — Wrong State
-// Job already ALLOCATED → INTAKE_RECEIVED→ALLOCATED transition invalid
+// TEST 4 — Reassign an ALLOCATED job
+// ALLOCATED → ALLOCATED is a valid transition (reassignment, added
+// 2026-06-15 in 3ea4c10 — Config.TRANSITIONS.ALLOCATED). This test used
+// to expect a rejection, written before reassignment existed.
 // ============================================================
 
 /**
  * @returns {{ passed: number, failed: number }}
  */
-function testJobAssignHandler_wrongState() {
+function testJobAssignHandler_reassignAllocated() {
   var results  = [];
   var counters = { passed: 0, failed: 0 };
 
@@ -327,7 +329,7 @@ function testJobAssignHandler_wrongState() {
     if (!createResult.ok) {
       results.push('  SKIP: setup JOB_CREATE failed');
       counters.failed++;
-      printResultsH_('testJobAssignHandler_wrongState', results, counters);
+      printResultsH_('testJobAssignHandler_reassignAllocated', results, counters);
       return counters;
     }
     processQueueFresh_();
@@ -336,7 +338,7 @@ function testJobAssignHandler_wrongState() {
     if (!jobNumber) {
       results.push('  SKIP: no job_number after create');
       counters.failed++;
-      printResultsH_('testJobAssignHandler_wrongState', results, counters);
+      printResultsH_('testJobAssignHandler_reassignAllocated', results, counters);
       return counters;
     }
 
@@ -360,26 +362,24 @@ function testJobAssignHandler_wrongState() {
       { callerModule: 'JobAssignHandlerTest' }
     );
     var queueItem = queueItems.length > 0 ? queueItems[0] : null;
-    assertH_(results, counters, 'Queue item not completed (invalid transition queued for retry)',
-      queueItem && queueItem.status !== 'COMPLETED',
-      queueItem ? queueItem.status : 'null');
-    assertH_(results, counters, 'Queue item error_message has retry metadata',
-      queueItem && (String(queueItem.error_message || '').indexOf('attempt') !== -1 ||
-                    String(queueItem.error_message || '').indexOf('exception') !== -1),
-      queueItem ? String(queueItem.error_message) : 'no error_message');
+    assertH_(results, counters, 'Reassign queue item COMPLETED',
+      queueItem && queueItem.status === 'COMPLETED',
+      queueItem ? queueItem.status + ' / ' + String(queueItem.error_message || '') : 'null');
 
-    // VW state must still be ALLOCATED (unchanged)
     var vwAfter = StateMachine.getJobView(jobNumber);
-    assertH_(results, counters, 'VW state unchanged (still ALLOCATED)',
+    assertH_(results, counters, 'VW state still ALLOCATED after reassign',
       vwAfter && vwAfter.current_state === Config.STATES.ALLOCATED,
       vwAfter ? vwAfter.current_state : 'null');
+    assertH_(results, counters, 'VW allocated_to = DS1 after reassign',
+      vwAfter && String(vwAfter.allocated_to || '') === T_DESIGNER_CODE,
+      vwAfter ? String(vwAfter.allocated_to) : 'null');
 
   } catch (e) {
     results.push('  FAIL: unexpected exception — ' + e.message);
     counters.failed++;
   }
 
-  printResultsH_('testJobAssignHandler_wrongState', results, counters);
+  printResultsH_('testJobAssignHandler_reassignAllocated', results, counters);
   return counters;
 }
 
@@ -600,13 +600,16 @@ function testPortalData_getActiveDesigners() {
     assertH_(results, counters, 'Every entry has personCode + name + role', allHaveFields,
       'entries: ' + JSON.stringify(list));
 
-    // Only DESIGNER or TEAM_LEAD roles allowed
+    // Assignable roles: DESIGNER, TEAM_LEAD, and QC/QC_REVIEWER — QC staff
+    // also do design work, so they were added to the assign dropdown on
+    // 2026-06-16 (5de49ad). PM/CEO/ADMIN/HR must never appear.
+    var ASSIGNABLE = { DESIGNER: true, TEAM_LEAD: true, QC: true, QC_REVIEWER: true };
     var onlyAllowedRoles = true;
     for (var j = 0; j < list.length; j++) {
       var r = String(list[j].role || '').toUpperCase();
-      if (r !== 'DESIGNER' && r !== 'TEAM_LEAD') { onlyAllowedRoles = false; break; }
+      if (!ASSIGNABLE[r]) { onlyAllowedRoles = false; break; }
     }
-    assertH_(results, counters, 'All entries have role DESIGNER or TEAM_LEAD', onlyAllowedRoles,
+    assertH_(results, counters, 'All entries have an assignable role (DESIGNER/TEAM_LEAD/QC/QC_REVIEWER)', onlyAllowedRoles,
       'roles: ' + list.map(function(d) { return d.role; }).join(','));
 
     // DS1 must appear in the list
@@ -660,7 +663,7 @@ function runJobAssignTests() {
     testJobAssignHandler_happyPath,
     testJobAssignHandler_rbacDenial,
     testJobAssignHandler_invalidDesigner,
-    testJobAssignHandler_wrongState,
+    testJobAssignHandler_reassignAllocated,
     testJobAssignHandler_duplicate,
     testJobStartHandler_happyPath,
     testPortalData_getActiveDesigners

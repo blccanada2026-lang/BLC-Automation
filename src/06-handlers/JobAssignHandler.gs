@@ -21,8 +21,9 @@
 //   notes          string  optional   max 500 chars
 //
 // STATE MACHINE:
-//   Requires current_state = INTAKE_RECEIVED.
-//   Transition: INTAKE_RECEIVED → ALLOCATED
+//   Any state whose Config.TRANSITIONS allow → ALLOCATED: first
+//   allocation from INTAKE_RECEIVED, or reassignment from ALLOCATED /
+//   IN_PROGRESS / ON_HOLD / CLIENT_RETURN (added 2026-06-15, 3ea4c10).
 //
 // PERMISSION REQUIRED: RBAC.ACTIONS.JOB_ALLOCATE (CEO, PM, TEAM_LEAD)
 // ============================================================

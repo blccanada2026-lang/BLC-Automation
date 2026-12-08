@@ -16,7 +16,7 @@
 //
 // Test actors:
 //   DESIGNER (JOB_START allowed)  : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
-//   Unknown  (no RBAC entry)      : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL)
+//   HR_ACCOUNTING (no JOB_START)  : test-hr@test.blc.internal (TH_HR_EMAIL) — RBAC denial
 //
 // Starting state for all tests: ALLOCATED (via thSetupAllocatedJob_())
 //   wrongState uses thSetupIntakeReceivedJob_() — job not yet allocated
@@ -99,7 +99,9 @@ function testJobStartHandler_happyPath() {
 
 // ============================================================
 // TEST 2 — RBAC Denial
-// Unknown actor (TH_UNKNOWN_EMAIL) has no RBAC entry — handler rejects
+// HR_ACCOUNTING actor (TH_HR_EMAIL) has JOB_START = false — handler rejects.
+// Not an unknown email (those resolve to a DESIGNER guest, which HAS
+// JOB_START) and not QC (QC gained JOB_START on 2026-06-18, 72785de).
 // VW state must remain ALLOCATED
 // ============================================================
 
@@ -123,7 +125,7 @@ function testJobStartHandler_rbacDenial() {
 
     var startResult = IntakeService.processSubmission({
       formType:       Config.FORM_TYPES.JOB_START,
-      submitterEmail: TH_QC_EMAIL,
+      submitterEmail: TH_HR_EMAIL,
       payload:        { job_number: jobNumber },
       source:         'TEST'
     });

@@ -34,6 +34,7 @@ var TH_PM_EMAIL       = 'test-pm@test.blc.internal';
 var TH_DESIGNER_EMAIL = 'test-designer@test.blc.internal';
 var TH_QC_EMAIL       = 'test-qc@test.blc.internal';
 var TH_UNKNOWN_EMAIL  = 'nobody@notinrbac.com';
+var TH_HR_EMAIL       = 'test-hr@test.blc.internal';  // HR_ACCOUNTING — no job actions (JOB_START etc. false)
 var TH_DESIGNER_CODE  = 'DS1';  // unchanged — matches getDevTestActors_() mapping for TH_DESIGNER_EMAIL
 var TH_QC_CODE        = 'QC1';  // unchanged — matches getDevTestActors_() mapping for TH_QC_EMAIL
 var TH_CLIENT_CODE    = 'TEST-CLIENT';
