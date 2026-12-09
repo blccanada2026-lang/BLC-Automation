@@ -182,3 +182,7 @@ describe('validateSubmission', () => {
 test('partitionOf maps a half-month period to its month', () => {
   expect(E().partitionOf('2026-12B')).toBe('2026-12');
 });
+
+test('entries_hash is always a v1:-prefixed string (never coerced to a number by Sheets)', () => {
+  for (let i = 0; i < 300; i++) expect(E().hashLines([{ job_number: 'BLC-' + i, hours: i / 4 }])).toMatch(/^v1:[0-9a-f]{8}$/);
+});

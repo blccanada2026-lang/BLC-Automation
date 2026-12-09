@@ -55,7 +55,7 @@ var TimesheetConfirmationEngine = (function () {
 
   /**
    * Stable fingerprint of the lines a person confirms for one client:
-   * sorted "job:hours" pairs, FNV-1a 32-bit, hex. Changes when hours move
+   * sorted "job:hours" pairs, FNV-1a 32-bit, 'v1:' + hex. Changes when hours move
    * between jobs even if the total is unchanged.
    * @param {Array<{job_number:string, hours:number}>} lines
    * @returns {string}
@@ -69,7 +69,10 @@ var TimesheetConfirmationEngine = (function () {
       h ^= s.charCodeAt(i);
       h = Math.imul ? Math.imul(h, 0x01000193) : (h * 0x01000193) | 0;
     }
-    return ('0000000' + (h >>> 0).toString(16)).slice(-8);
+    // 'v1:' prefix keeps the value text in Sheets (a bare all-digit or
+    // '12e45678'-shaped hex would be coerced to a number and never match
+    // again) and versions the algorithm.
+    return 'v1:' + ('0000000' + (h >>> 0).toString(16)).slice(-8);
   }
 
   /** True once the period's last day has fully passed (confirmation window open). */

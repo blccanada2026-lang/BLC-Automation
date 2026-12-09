@@ -69,3 +69,9 @@ test('append-only: updateWhere is refused (A5)', () => {
   expect(() => DAL.updateWhere(T, { event_id: 'E1' }, { action: 'DISPUTED' },
     { callerModule: 'TimesheetConfirmationHandler', periodId: '2026-12' })).toThrow(/FACT_UPDATE_FORBIDDEN|append-only/i);
 });
+
+test('real DAL: reading a month with no partition throws code SHEET_NOT_FOUND (engine treats as "no confirmations")', () => {
+  let err;
+  try { DAL.readAll(T, { callerModule: 'TimesheetConfirmationEngine', periodId: '2027-01' }); } catch (e) { err = e; }
+  expect(err && err.code).toBe('SHEET_NOT_FOUND');
+});
