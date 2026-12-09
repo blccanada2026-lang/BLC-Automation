@@ -28,6 +28,11 @@
 // HOW TO RUN (Apps Script editor):
 //   runProcessingQueueCleanup()        — DRY RUN (default). Lists matches. No writes.
 //   runProcessingQueueCleanup_LIVE()   — writes CANCELLED. Run the dry run first.
+//   runProcessingQueueCleanupFailed()       — DRY RUN for FAILED leftovers (2026-12-09).
+//   runProcessingQueueCleanupFailed_LIVE()  — writes CANCELLED for those.
+//   FAILED rows need error_message '[test-cleanup] stale item cleared' AND a test
+//   identifier (also counts test submitter emails, TEST-GHOST-99, QC1, and the
+//   JobCreateHandlerTest missing-client fixture). DEAD_LETTER rules unchanged.
 //
 // Idempotent: once CANCELLED an entry is no longer DEAD_LETTER, so a
 // re-run (or a resumed partial run) skips it.
@@ -42,15 +47,28 @@ var ProcessingQueueCleanup = (function () {
   var TEST_JOBS      = { 'BLC-99999': true };
   var CODE_FIELDS    = ['actor_code', 'person_code', 'designer_code', 'allocated_to', 'original_actor_code'];
 
+  // FAILED target only (2026-12-09). All 141 FAILED rows were set by the
+  // test helper clearStalePendingItems_() (TestRunner.gs), which marks EVERY
+  // pending item FAILED with this exact message — so the message alone does
+  // not prove a row is test data (a real pending submission would have been
+  // swept too). A FAILED row must carry the message AND a test identifier.
+  var TEST_CLEANUP_ERR  = '[test-cleanup] stale item cleared';
+  var FAILED_EXTRA_CODES = { 'TEST-GHOST-99': true, 'QC1': true, 'designer@blclotus.com': true };
+  var TEST_SUBMITTERS   = { 'designer@blclotus.com': true, 'qc@blclotus.com': true, 'nobody@notinrbac.com': true };
+
   /**
    * Classifies one STG_PROCESSING_QUEUE row. Pure — no reads or writes.
    * @param {Object} row
+   * @param {string=} target  'DEAD_LETTER' (default) or 'FAILED'
    * @returns {{ match: boolean, reasons: string[], skip: string }}
    *   skip is '' when not skipped; otherwise why a candidate was refused.
    */
-  function classify(row) {
+  function classify(row, target) {
     var out = { match: false, reasons: [], skip: '' };
-    if (String(row.status || '').trim() !== Constants.QUEUE_STATUSES.DEAD_LETTER) return out;
+    var failed = target === 'FAILED';
+    var status = failed ? Constants.QUEUE_STATUSES.FAILED : Constants.QUEUE_STATUSES.DEAD_LETTER;
+    if (String(row.status || '').trim() !== status) return out;
+    if (failed && String(row.error_message || '').trim() !== TEST_CLEANUP_ERR) return out;
 
     var p;
     try { p = JSON.parse(String(row.payload_json || '')); } catch (e) { p = null; }
@@ -58,12 +76,22 @@ var ProcessingQueueCleanup = (function () {
 
     for (var i = 0; i < CODE_FIELDS.length; i++) {
       var code = String(p[CODE_FIELDS[i]] || '').trim();
-      if (TEST_ACTORS[code]) out.reasons.push(CODE_FIELDS[i] + '=' + code);
+      if (TEST_ACTORS[code] || (failed && FAILED_EXTRA_CODES[code])) out.reasons.push(CODE_FIELDS[i] + '=' + code);
     }
     var client = String(p.client_code || '').trim();
     if (TEST_CLIENTS[client]) out.reasons.push('client_code=' + client);
     var job = String(p.job_number || '').trim();
     if (TEST_JOBS[job]) out.reasons.push('job_number=' + job);
+    if (failed) {
+      var sub = String(row.submitter_email || '').trim().toLowerCase();
+      if (TEST_SUBMITTERS[sub]) out.reasons.push('submitter=' + sub);
+      // JobCreateHandlerTest invalid-payload fixture: client_code deliberately omitted
+      if (String(row.form_type || '').trim() === 'JOB_CREATE' && !client &&
+          String(p.product_code || '') === 'Alpine-iCommand' && Number(p.quantity) === 2 &&
+          String(p.job_type || '') === 'DESIGN' && Object.keys(p).length === 3) {
+        out.reasons.push('JobCreateHandlerTest missing-client fixture');
+      }
+    }
 
     if (out.reasons.length === 0) return out;
     if (client && !TEST_CLIENTS[client]) {
@@ -75,29 +103,47 @@ var ProcessingQueueCleanup = (function () {
     return out;
   }
 
-  function run(dryRun) {
+  function run(dryRun, target) {
+    target = target === 'FAILED' ? 'FAILED' : 'DEAD_LETTER';
+    var fromStatus = Constants.QUEUE_STATUSES[target];
     var rows = DAL.readAll(Config.TABLES.STG_PROCESSING_QUEUE, { callerModule: MODULE }) || [];
     var matched = [], skipped = [];
     rows.forEach(function (r) {
-      var c = classify(r);
+      var c = classify(r, target);
       if (c.match) matched.push({ row: r, reasons: c.reasons });
       else if (c.skip) skipped.push({ row: r, skip: c.skip });
     });
 
-    console.log('=== ProcessingQueueCleanup — ' + (dryRun ? 'DRY RUN (no writes)' : 'LIVE') + ' ===');
-    console.log('Scanned ' + rows.length + ' queue rows. Matched ' + matched.length +
-                ' DEAD_LETTER test entries. Skipped ' + skipped.length + ' candidate(s) for safety.');
+    // FAILED target: flag matches that point at a job on a REAL client, so
+    // the reviewer sees them (test harness occasionally grabbed a real job).
+    var realJob = {};
+    if (target === 'FAILED') {
+      (DAL.readAll(Config.TABLES.VW_JOB_CURRENT_STATE, { callerModule: MODULE }) || []).forEach(function (v) {
+        var cc = String(v.client_code || '').trim();
+        if (cc && !TEST_CLIENTS[cc]) realJob[String(v.job_number || '').trim()] = cc + '/' + v.current_state;
+      });
+    }
+    var onRealJobs = 0;
+
+    console.log('=== ProcessingQueueCleanup [' + target + '] — ' + (dryRun ? 'DRY RUN (no writes)' : 'LIVE') + ' ===');
+    console.log('Scanned ' + rows.length + ' queue rows. Matched ' + matched.length + ' ' + target +
+                ' test entries. Skipped ' + skipped.length + ' candidate(s) for safety.');
     matched.forEach(function (m) {
+      var jn = '';
+      try { jn = String((JSON.parse(String(m.row.payload_json || '')) || {}).job_number || '').trim(); } catch (e) {}
+      var flag = realJob[jn] ? '  ⚠ REAL JOB ' + jn + ' (' + realJob[jn] + ')' : '';
+      if (flag) onRealJobs++;
       console.log('  MATCH queue_id=' + m.row.queue_id + ' form_type=' + m.row.form_type +
                   ' submitter=' + m.row.submitter_email + ' [' + m.reasons.join(', ') + '] payload=' +
-                  String(m.row.payload_json || '').substring(0, 160));
+                  String(m.row.payload_json || '').substring(0, 160) + flag);
     });
+    if (onRealJobs) console.log('  ' + onRealJobs + ' match(es) are test submissions against a REAL job — review before LIVE.');
     skipped.forEach(function (s) {
       console.log('  SKIP  queue_id=' + s.row.queue_id + ' form_type=' + s.row.form_type + ' — ' + s.skip);
     });
 
-    var result = { dryRun: dryRun, scanned: rows.length, matched: matched.length,
-                   skipped: skipped.length, cancelled: 0, failed: 0, partial: false };
+    var result = { dryRun: dryRun, target: target, scanned: rows.length, matched: matched.length,
+                   skipped: skipped.length, onRealJobs: onRealJobs, cancelled: 0, failed: 0, partial: false };
     if (dryRun) return result;
 
     var ts = new Date().toISOString();
@@ -111,7 +157,7 @@ var ProcessingQueueCleanup = (function () {
       try {
         DAL.updateWhere(
           Config.TABLES.STG_PROCESSING_QUEUE,
-          { queue_id: m.row.queue_id, status: Constants.QUEUE_STATUSES.DEAD_LETTER },
+          { queue_id: m.row.queue_id, status: fromStatus },
           {
             status:        CANCELLED,
             error_message: 'Cancelled by ProcessingQueueCleanup at ' + ts + ' — stale test entry (' +
@@ -145,4 +191,14 @@ function runProcessingQueueCleanup() {
 /** LIVE — marks matched DEAD_LETTER test entries CANCELLED. Run the dry run first. */
 function runProcessingQueueCleanup_LIVE() {
   return ProcessingQueueCleanup.run(false);
+}
+
+/** DRY RUN — FAILED test-harness leftovers (June/July 2026). No writes. */
+function runProcessingQueueCleanupFailed() {
+  return ProcessingQueueCleanup.run(true, 'FAILED');
+}
+
+/** LIVE — marks matched FAILED test-harness leftovers CANCELLED. Run the dry run first. */
+function runProcessingQueueCleanupFailed_LIVE() {
+  return ProcessingQueueCleanup.run(false, 'FAILED');
 }
