@@ -4,6 +4,8 @@
  * Security B1 (2026-12-07): submitRating only accepts a ratee who is on the
  * rater's own ratee list (same list getMyRatees shows), or — for the CEO —
  * a designer whose pm_code is the CEO (CEO acting as PM).
+ * 2026-12-09: a PM's list is every DESIGNER/QC/QC_REVIEWER, whatever their
+ * pm_code (Raj: Sarty must be able to rate DBG/AR001).
  */
 const fs   = require('fs');
 const path = require('path');
@@ -82,10 +84,22 @@ test("CEO cannot rate a designer who belongs to another PM", () => {
   expect(() => rate('test-ceo@test.blc.internal', 'DS1')).toThrow(/not authorized/);
 });
 
-test('PM rates designers with their pm_code, not CEO-as-PM designers', () => {
-  rate('test-pm@test.blc.internal', 'DS2');
-  expect(() => rate('test-pm@test.blc.internal', 'DCE')).toThrow(/not authorized/);
-  expect(written()).toHaveLength(1);
+test('PM rates every designer/QC regardless of pm_code — incl. CEO-as-PM designers (DBG/AR001 case)', () => {
+  mocks.store.DIM_STAFF_ROSTER.push(staff('QR1', 'QC_REVIEWER', 'TL1', 'CEO1'), staff('QQ1', 'QC', '', ''));
+  ['DS2', 'DCE', 'QR1', 'QQ1'].forEach(c => rate('test-pm@test.blc.internal', c));
+  expect(written().map(r => r.ratee_code)).toEqual(['DS2', 'DCE', 'QR1', 'QQ1']);
+});
+
+test('PM cannot rate TLs, other PMs or the CEO — those are the CEO\'s', () => {
+  mocks.store.DIM_STAFF_ROSTER.push(staff('PM2', 'PM', '', ''), staff('CEO1', 'CEO', '', ''));
+  ['TL1', 'PM2', 'CEO1'].forEach(c =>
+    expect(() => rate('test-pm@test.blc.internal', c)).toThrow(/not authorized/));
+  expect(written()).toHaveLength(0);
+});
+
+test('getMyRatees for PM lists all designers/QC, no TLs', () => {
+  const list = JSON.parse(PortalData.getMyRatees('test-pm@test.blc.internal', Q)).map(r => r.person_code).sort();
+  expect(list).toEqual(['DCE', 'DS1', 'DS2']);
 });
 
 test('unknown ratee code is rejected', () => {
