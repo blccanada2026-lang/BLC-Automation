@@ -22,6 +22,10 @@
   - JobStartHandler has no ownership check: any designer, QC user or guest can start any job. Fix needs approval (RBAC).
   - TestRunner `SUITE_PERIOD_ID` is fixed at '2026-04'.
 - **New Version redeploy REQUIRED** (Portal.gs, PortalData.gs and PortalView.html changed).
+- **2026-12-09 PBG offboarding (in PROD):**
+  - Added `StaffOnboarding.endStaff` and `StaffOnboarding.deactivateStaff`, plus the one-off `PbgOffboarding.gs`.
+  - Step 1 (Raj to run): PRS moves to DBS from 2026-11-01, and PBG's row ends 2026-10-31. PBG stays active=TRUE because October payroll hasn't run, and payroll skips inactive staff.
+  - Step 2: `runPbgOffboarding_Step2_LIVE()`, which sets PBG active=FALSE. Run only after October payroll.
 
 ---
 
