@@ -15,7 +15,7 @@
   - `ProcessingQueueCleanup.gs`: dry run `runProcessingQueueCleanup()` and live run `_LIVE()`. 43 DEAD_LETTER test entries (not 45). **Not run in PROD yet.**
   - Testing-policy cleanup.
   - V3 test fixes: JobAssign read the 2026-06 partition; three tests predated June product changes. New runners `runV3Suite<N>()` and `runV3HandlerTests(from, to)`.
-- **Changes Sarty can't rate DBG or AR001.** Their pm_code is now CEO, so they're off Sarty's rating list. Raj to confirm this is intended.
+- **2026-12-09 follow-up (in PROD, 73968ee):** per Raj, a PM's rating list is now every active DESIGNER/QC/QC_REVIEWER, whatever their pm_code. Sarty can rate DBG, AR001 and RKU. The CEO rates TLs and PMs.
 - **Open, need Raj:**
   - Confirm that matching on the payload, not the submitter, is right before the queue cleanup `_LIVE` run.
   - 59 FAILED test rows were left untouched.
