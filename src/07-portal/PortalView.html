@@ -99,6 +99,20 @@
     .badge-COMPLETED_BILLABLE { background: #d1fae5; color: #065f46; }
     .badge-INVOICED           { background: #e2e8f0; color: #475569; }
     .badge-rework             { background: #fee2e2; color: #991b1b; }
+    /* ── Timesheet confirmation (Priority 1) ───────────── */
+    .badge-ts-ok   { background: #d1fae5; color: #065f46; }
+    .badge-ts-pend { background: #fef3c7; color: #b45309; }
+    .badge-ts-bad  { background: #fee2e2; color: #991b1b; }
+    .badge-ts-lock { background: #e2e8f0; color: #334155; }
+    .tsc-card { border:1px solid var(--c-border); border-radius:var(--radius); margin:12px 14px; }
+    .tsc-card-hdr { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+                    padding:10px 12px; background:#f8fafc; border-bottom:1px solid var(--c-border); }
+    .tsc-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; padding:10px 12px; }
+    .tsc-note { padding:8px 12px; font-size:12px; color:var(--c-muted); }
+    .tsc-warn { padding:8px 12px; font-size:12px; color:#b45309; background:#fffbeb; }
+    .tsc-toolbar { padding:10px 14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .tsc-toolbar select, .tsc-toolbar input { width:auto; padding:6px 8px; border:1px solid var(--c-border);
+                    border-radius:6px; font-size:13px; }
 
     /* ── Payroll status badges ──────────────────────────── */
     .pay-badge { display:inline-block; padding:3px 9px; border-radius:12px;
@@ -430,6 +444,42 @@
       <div class="dash-panel-body" id="my-hours-body">
         <div class="dash-empty">Loading…</div>
       </div>
+    </div>
+  </div>
+
+  <!-- ══ CONFIRM MY HOURS (Priority 1) ══════════════════════ -->
+  <div id="tsc-section" style="display:none; margin-top:24px">
+    <div class="dash-panel">
+      <div class="dash-panel-hdr">
+        <span>Confirm My Hours — <span id="tsc-who">—</span></span>
+        <span id="tsc-total" style="font-size:12px;font-weight:400;color:var(--c-muted)"></span>
+      </div>
+      <div class="tsc-toolbar">
+        <label for="tsc-period" style="margin:0">Period</label>
+        <select id="tsc-period"></select>
+        <span id="tsc-behalf-wrap" style="display:none">
+          <input type="text" id="tsc-person" placeholder="Person code (on behalf)" maxlength="20" style="width:170px">
+          <button class="btn-muted btn-sm" id="tsc-load-person">Load</button>
+          <button class="btn-muted btn-sm" id="tsc-load-self">My own</button>
+        </span>
+      </div>
+      <div class="dash-panel-body" id="tsc-body"><div class="dash-empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <!-- ══ TIMESHEET CONFIRMATION TRACKER — CEO/HR (Priority 1) ═ -->
+  <div id="tst-section" style="display:none; margin-top:24px">
+    <div class="dash-panel">
+      <div class="dash-panel-hdr">
+        <span>Timesheet Confirmation Tracker — <span id="tst-period-label">—</span></span>
+        <button class="btn-muted btn-sm" id="tst-refresh">↻ Refresh</button>
+      </div>
+      <div class="tsc-toolbar">
+        <label for="tst-period" style="margin:0">Period</label>
+        <select id="tst-period"></select>
+        <span id="tst-summary" style="font-size:12px;color:var(--c-muted)"></span>
+      </div>
+      <div class="dash-panel-body" id="tst-body"><div class="dash-empty">Loading…</div></div>
     </div>
   </div>
 
@@ -1370,6 +1420,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('my-hours-search').addEventListener('input', applyMyHoursFilters_);
   document.getElementById('my-hours-designer-filter').addEventListener('change', applyMyHoursFilters_);
   document.getElementById('my-hours-hdr').addEventListener('click', function() { setMyHoursExpanded_(!_myHoursExpanded); });
+  wireTimesheetConfirmation_();
 
   document.getElementById('create-client').addEventListener('change', onCreateClientChange);
 
@@ -1579,6 +1630,17 @@ function onDataLoaded(jsonStr) {
       loadSopUploadClients_();
       loadPendingSopUploads_();
     }
+  }
+
+  // Priority 1 — timesheet confirmation panels (real session only; hidden in Preview-As)
+  if (_data.perms.canConfirmTimesheet) {
+    document.getElementById('tsc-section').style.display = 'block';
+    _tsc.personCode = '';
+    loadTsConfirm_('');
+  }
+  if (_data.perms.canGenerateTimesheet) {
+    document.getElementById('tst-section').style.display = 'block';
+    loadTsTracker_('');
   }
 
   // Show My Hours panel for anyone who can log work
@@ -1852,6 +1914,11 @@ function renderPortal_(data) {
   renderQuickLinks(actor, perms);
 
   // My Hours panel — populated from bundled data (no extra server call)
+  // Preview-As: never offer Confirm/Dispute/Mark-as-Sent — a click would
+  // act as the real (CEO) session on the previewed person's behalf.
+  document.getElementById('tsc-section').style.display = 'none';
+  document.getElementById('tst-section').style.display = 'none';
+
   var myHoursSection = document.getElementById('my-hours-section');
   if (perms.canLogWork && data.my_hours) {
     myHoursSection.style.display = 'block';
@@ -1878,6 +1945,281 @@ function renderPortal_(data) {
     document.getElementById('leader-dashboard').style.display = 'none';
     document.getElementById('dash-ceo-section').style.display = 'none';
   }
+}
+
+// ════════════════════════════════════════════════════════════
+// Timesheet confirmation — Priority 1 (2026-12-09)
+// Server: src/07-portal/TimesheetConfirmationPortal.gs. All text via
+// textContent. Writes go through the queue; the server re-validates.
+// ════════════════════════════════════════════════════════════
+var _tsc = { data: null, personCode: '' };
+var TSC_BADGES = {
+  CONFIRMED:   ['✅ Confirmed', 'ts-ok'],
+  PENDING:     ['⏳ Pending', 'ts-pend'],
+  DISPUTED:    ['❌ Disputed', 'ts-bad'],
+  LOCKED:      ['🔒 Sent to client', 'ts-lock'],
+  READY:       ['✅ Ready to send', 'ts-ok'],
+  IN_PROGRESS: ['⏳ In progress', 'ts-pend']
+};
+
+function tscEl_(tag, text, cls) {
+  var e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function tscBadge_(key, textOverride) {
+  var b = TSC_BADGES[key] || [key, 'ts-pend'];
+  return tscEl_('span', textOverride || b[0], 'badge badge-' + b[1]);
+}
+function tscFillPeriods_(sel, periods, current) {
+  clearEl_(sel);
+  (periods || []).forEach(function(p) {
+    var o = tscEl_('option', p); o.value = p; if (p === current) o.selected = true; sel.appendChild(o);
+  });
+  if (current && (periods || []).indexOf(current) === -1) {
+    var o2 = tscEl_('option', current); o2.value = current; o2.selected = true; sel.appendChild(o2);
+  }
+}
+function tscDate_(iso) { return iso ? String(iso).substring(0, 10) : ''; }
+
+// ── Designer view: Confirm My Hours ─────────────────────────
+function loadTsConfirm_(periodId) {
+  var body = document.getElementById('tsc-body');
+  clearEl_(body); body.appendChild(makeEmptyDiv_('Loading…'));
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      try { _tsc.data = JSON.parse(json); renderTsConfirm_(_tsc.data); }
+      catch (e) { clearEl_(body); body.appendChild(makeEmptyDiv_('Error loading timesheet.')); }
+    })
+    .withFailureHandler(function(err) {
+      clearEl_(body); body.appendChild(makeEmptyDiv_('Could not load: ' + (err.message || String(err))));
+    })
+    .portal_getMyTimesheetForConfirmation(periodId || '', _tsc.personCode || '');
+}
+
+function renderTsConfirm_(d) {
+  tscFillPeriods_(document.getElementById('tsc-period'), d.periods, d.period_id);
+  document.getElementById('tsc-behalf-wrap').style.display = d.can_act_for_others ? 'inline' : 'none';
+  document.getElementById('tsc-who').textContent = d.on_behalf ? d.person_code + ' (on behalf)' : 'Period ' + d.period_id;
+  document.getElementById('tsc-total').textContent = 'Total: ' + (d.total_hours || 0) + ' hrs';
+
+  var body = document.getElementById('tsc-body');
+  clearEl_(body);
+  if (d.on_behalf) {
+    body.appendChild(tscEl_('div', 'You are reviewing ' + d.person_code + "'s hours. Anything you confirm or dispute is recorded as done by you on their behalf.", 'tsc-warn'));
+  }
+  if (!d.clients || !d.clients.length) {
+    body.appendChild(makeEmptyDiv_('No hours logged for ' + d.period_id + '.'));
+    return;
+  }
+  if (!d.period_closed) {
+    body.appendChild(tscEl_('div', 'This period has not closed yet — you can confirm once it ends.', 'tsc-note'));
+  }
+  d.clients.forEach(function(c) { body.appendChild(renderTscClientCard_(d, c)); });
+}
+
+function renderTscClientCard_(d, c) {
+  var card = tscEl_('div', null, 'tsc-card');
+  var hdr  = tscEl_('div', null, 'tsc-card-hdr');
+  var left = tscEl_('div');
+  left.appendChild(tscEl_('strong', c.client_name));
+  left.appendChild(tscEl_('span', '  ' + c.client_code + ' · ' + c.total_hours + ' hrs', ''));
+  var right = tscEl_('div');
+  right.appendChild(tscBadge_(c.status));
+  if (c.locked) { right.appendChild(document.createTextNode(' ')); right.appendChild(tscBadge_('LOCKED')); }
+  hdr.appendChild(left); hdr.appendChild(right);
+  card.appendChild(hdr);
+
+  if (c.changed_since_confirmed) {
+    card.appendChild(tscEl_('div', 'Your hours for this client changed after you last ' +
+      (c.status === 'DISPUTED' ? 'disputed' : 'confirmed') + ' — please review them again.', 'tsc-warn'));
+  }
+  if (c.status === 'DISPUTED' && c.dispute_notes) {
+    card.appendChild(tscEl_('div', 'Dispute: ' + c.dispute_notes, 'tsc-note'));
+  }
+  if (c.acted_at && c.status !== 'PENDING') {
+    card.appendChild(tscEl_('div', (c.status === 'CONFIRMED' ? 'Confirmed ' : 'Disputed ') + tscDate_(c.acted_at) +
+      (c.on_behalf ? ' by ' + c.acted_by + ' on behalf' : ''), 'tsc-note'));
+  }
+  if (c.locked) {
+    card.appendChild(tscEl_('div', 'This timesheet was sent to the client on ' + tscDate_(c.sent_at) +
+      '. You can still confirm or dispute — HR will see it.', 'tsc-note'));
+  }
+
+  var tbl = tscEl_('table', null, 'dash-tbl');
+  var thr = tscEl_('tr');
+  ['Date', 'Job #', 'Client ref', 'Product', 'Hours'].forEach(function(h) { thr.appendChild(tscEl_('th', h)); });
+  var thead = tscEl_('thead'); thead.appendChild(thr); tbl.appendChild(thead);
+  var tb = tscEl_('tbody');
+  (c.lines || []).forEach(function(l) {
+    var tr = tscEl_('tr');
+    [l.work_date, l.job_number, l.client_job_ref, l.product, String(l.hours)].forEach(function(v) { tr.appendChild(tscEl_('td', v)); });
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  var wrap = tscEl_('div', null, 'dash-panel-body'); wrap.appendChild(tbl); card.appendChild(wrap);
+
+  if (d.period_closed) {
+    var acts = tscEl_('div', null, 'tsc-actions');
+    var btnOk = tscEl_('button', '✅ Confirm', 'btn-success btn-sm');
+    var btnNo = tscEl_('button', '❌ Dispute', 'btn-danger btn-sm');
+    var notes = tscEl_('textarea'); notes.rows = 2; notes.maxLength = 1000;
+    notes.placeholder = 'What is wrong? (required to dispute)'; notes.style.display = 'none'; notes.style.flex = '1 1 260px';
+    var btnSend = tscEl_('button', 'Submit dispute', 'btn-danger btn-sm'); btnSend.style.display = 'none';
+    if (c.status === 'CONFIRMED') btnOk.style.display = 'none';
+    var all = [btnOk, btnNo, btnSend];
+    btnOk.addEventListener('click', function() { tscSubmit_(d, c, 'CONFIRMED', '', all); });
+    btnNo.addEventListener('click', function() { notes.style.display = 'block'; btnSend.style.display = 'inline-block'; btnNo.style.display = 'none'; notes.focus(); });
+    btnSend.addEventListener('click', function() {
+      if (!notes.value.trim()) { showToast('Please describe what is wrong before disputing.', 'error'); return; }
+      tscSubmit_(d, c, 'DISPUTED', notes.value.trim(), all);
+    });
+    acts.appendChild(btnOk); acts.appendChild(btnNo); acts.appendChild(notes); acts.appendChild(btnSend);
+    card.appendChild(acts);
+  }
+  return card;
+}
+
+function tscSubmit_(d, c, action, notes, buttons) {
+  buttons.forEach(function(b) { b.disabled = true; });
+  var payload = { period_id: d.period_id, client_code: c.client_code, total_hours: c.total_hours,
+                  entries_hash: c.entries_hash, person_code: d.on_behalf ? d.person_code : '' };
+  if (action === 'DISPUTED') payload.dispute_notes = notes;
+  var fn = action === 'CONFIRMED' ? 'portal_confirmTimesheet' : 'portal_disputeTimesheet';
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      var r = JSON.parse(json);
+      if (!r.ok) {
+        var msg = (r.errors || []).join(' • ') || 'Could not submit.';
+        showToast(msg.indexOf('HOURS_CHANGED') !== -1 ? 'Your hours changed since this page loaded — reloaded, please review again.' : msg, 'error');
+        loadTsConfirm_(d.period_id);
+        return;
+      }
+      showToast(r.pending ? r.message : (action === 'CONFIRMED' ? 'Hours confirmed for ' + c.client_name + '.' : 'Dispute recorded for ' + c.client_name + '.'),
+                r.pending ? 'info' : 'success');
+      loadTsConfirm_(d.period_id);
+      if (document.getElementById('tst-section').style.display !== 'none') loadTsTracker_(document.getElementById('tst-period').value);
+    })
+    .withFailureHandler(function(err) {
+      buttons.forEach(function(b) { b.disabled = false; });
+      showToast('Error: ' + (err.message || String(err)), 'error');
+    })[fn](JSON.stringify(payload));
+}
+
+// ── CEO/HR: Timesheet Confirmation Tracker ──────────────────
+function loadTsTracker_(periodId) {
+  var body = document.getElementById('tst-body');
+  clearEl_(body); body.appendChild(makeEmptyDiv_('Loading…'));
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      try { renderTsTracker_(JSON.parse(json)); }
+      catch (e) { clearEl_(body); body.appendChild(makeEmptyDiv_('Error loading tracker.')); }
+    })
+    .withFailureHandler(function(err) {
+      clearEl_(body); body.appendChild(makeEmptyDiv_('Could not load: ' + (err.message || String(err))));
+    })
+    .portal_getConfirmationDashboard(periodId || '');
+}
+
+function renderTsTracker_(d) {
+  tscFillPeriods_(document.getElementById('tst-period'), d.periods, d.period_id);
+  document.getElementById('tst-period-label').textContent = d.period_id;
+  var s = d.summary || {};
+  document.getElementById('tst-summary').textContent =
+    s.people + ' people · ' + s.confirmed + ' confirmed · ' + s.pending + ' pending · ' + s.disputed + ' disputed · ' +
+    s.ready_clients + ' of ' + s.clients + ' clients ready · ' + s.locked_clients + ' sent';
+
+  var body = document.getElementById('tst-body');
+  clearEl_(body);
+  if (!d.clients || !d.clients.length) { body.appendChild(makeEmptyDiv_('No hours logged for ' + d.period_id + '.')); return; }
+  if (!d.period_closed) body.appendChild(tscEl_('div', 'This period has not closed yet — designers can confirm once it ends.', 'tsc-note'));
+  d.clients.forEach(function(c) { body.appendChild(renderTstClient_(d, c)); });
+}
+
+function renderTstClient_(d, c) {
+  var card = tscEl_('div', null, 'tsc-card');
+  var hdr  = tscEl_('div', null, 'tsc-card-hdr');
+  var left = tscEl_('div');
+  left.appendChild(tscEl_('strong', c.client_name));
+  left.appendChild(tscEl_('span', '  ' + c.client_code + ' · ' + c.total_hours + ' hrs'));
+  var right = tscEl_('div'); right.style.display = 'flex'; right.style.gap = '8px'; right.style.alignItems = 'center';
+  if (c.state === 'LOCKED') right.appendChild(tscBadge_('LOCKED', '🔒 Sent ' + tscDate_(c.sent_at) + (c.sent_by ? ' by ' + c.sent_by : '')));
+  else if (c.state === 'READY') right.appendChild(tscBadge_('READY'));
+  else right.appendChild(tscBadge_('IN_PROGRESS', c.confirmed_count + ' of ' + c.total_count + ' confirmed'));
+
+  if (c.state !== 'LOCKED' && d.period_closed) {
+    var btn = tscEl_('button', '📤 Mark as Sent', c.state === 'READY' ? 'btn-primary btn-sm' : 'btn-muted btn-sm');
+    var armed = false, timer = null;
+    btn.addEventListener('click', function() {
+      if (!armed) {
+        armed = true;
+        btn.textContent = c.state === 'READY' ? 'Click again to confirm' : 'Not all confirmed — click again to send anyway';
+        timer = setTimeout(function() { armed = false; btn.textContent = '📤 Mark as Sent'; }, 5000);
+        return;
+      }
+      clearTimeout(timer); btn.disabled = true;
+      TOKEN_RUN
+        .withSuccessHandler(function(json) {
+          var r = JSON.parse(json);
+          if (!r.ok) { btn.disabled = false; showToast((r.errors || []).join(' • ') || 'Could not mark as sent.', 'error'); return; }
+          showToast(r.pending ? r.message : c.client_name + ' marked as sent to client.', r.pending ? 'info' : 'success');
+          loadTsTracker_(d.period_id);
+        })
+        .withFailureHandler(function(err) { btn.disabled = false; showToast('Error: ' + (err.message || String(err)), 'error'); })
+        .portal_markClientSentToClient(d.period_id, c.client_code);
+    });
+    right.appendChild(btn);
+  }
+  hdr.appendChild(left); hdr.appendChild(right);
+  card.appendChild(hdr);
+
+  var tbl = tscEl_('table', null, 'dash-tbl');
+  var thr = tscEl_('tr');
+  ['Person', 'Hours', 'Status', 'Notes', ''].forEach(function(h) { thr.appendChild(tscEl_('th', h)); });
+  var thead = tscEl_('thead'); thead.appendChild(thr); tbl.appendChild(thead);
+  var tb = tscEl_('tbody');
+  (c.designers || []).forEach(function(p) {
+    var tr = tscEl_('tr');
+    tr.appendChild(tscEl_('td', p.name + ' (' + p.person_code + ')'));
+    tr.appendChild(tscEl_('td', String(p.total_hours)));
+    var st = tscEl_('td'); st.appendChild(tscBadge_(p.status)); tr.appendChild(st);
+    var notes = [];
+    if (p.changed_since_confirmed) notes.push('Hours changed since last action');
+    if (p.status === 'DISPUTED' && p.dispute_notes) notes.push('Dispute: ' + p.dispute_notes);
+    if (p.on_behalf && p.status !== 'PENDING') notes.push('By ' + p.acted_by + ' on behalf');
+    tr.appendChild(tscEl_('td', notes.join(' · ')));
+    var act = tscEl_('td');
+    if (document.getElementById('tsc-section').style.display !== 'none' && p.status !== 'CONFIRMED') {
+      var rb = tscEl_('button', 'Review / confirm for them', 'btn-muted btn-sm');
+      rb.addEventListener('click', function() {
+        _tsc.personCode = p.person_code;
+        document.getElementById('tsc-person').value = p.person_code;
+        loadTsConfirm_(d.period_id);
+        document.getElementById('tsc-section').scrollIntoView({ behavior: 'smooth' });
+      });
+      act.appendChild(rb);
+    }
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  var wrap = tscEl_('div', null, 'dash-panel-body'); wrap.appendChild(tbl); card.appendChild(wrap);
+  return card;
+}
+
+function wireTimesheetConfirmation_() {
+  document.getElementById('tsc-period').addEventListener('change', function() { loadTsConfirm_(this.value); });
+  document.getElementById('tsc-load-person').addEventListener('click', function() {
+    _tsc.personCode = document.getElementById('tsc-person').value.trim().toUpperCase();
+    loadTsConfirm_(document.getElementById('tsc-period').value);
+  });
+  document.getElementById('tsc-load-self').addEventListener('click', function() {
+    _tsc.personCode = ''; document.getElementById('tsc-person').value = '';
+    loadTsConfirm_(document.getElementById('tsc-period').value);
+  });
+  document.getElementById('tst-period').addEventListener('change', function() { loadTsTracker_(this.value); });
+  document.getElementById('tst-refresh').addEventListener('click', function() { loadTsTracker_(document.getElementById('tst-period').value); });
 }
 
 function exitPreview() {
