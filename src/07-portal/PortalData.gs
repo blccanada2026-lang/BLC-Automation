@@ -775,7 +775,7 @@ var PortalData = (function () {
   /**
    * Returns the list of staff this rater should rate this quarter.
    * TEAM_LEAD -> designers where supervisor_code = rater's person_code
-   * PM        -> designers where pm_code = rater's person_code
+   * PM        -> all active DESIGNER / QC / QC_REVIEWER staff (any pm_code)
    * CEO       -> all active TEAM_LEAD and PM staff
    *
    * @param {string} raterEmail
@@ -832,8 +832,12 @@ var PortalData = (function () {
 
       if (actor.role === 'TEAM_LEAD' && String(s.supervisor_code || '').trim() === actor.personCode) {
         include = true; // any direct report regardless of role (TLs can supervise other TLs)
-      } else if (actor.role === 'PM' && String(s.pm_code || '').trim() === actor.personCode) {
-        include = (role === 'DESIGNER'); // PM rates designers only; TLs rated by CEO
+      } else if (actor.role === 'PM') {
+        // PM rates every designer and QC, whatever their pm_code (2026-12-09,
+        // Raj: Sarty must be able to rate DBG/AR001, whose pm_code is CEO).
+        // Matches QuarterlyBonusEngine, which fills the PM slot for these
+        // roles from any rater_role=PM rating. TLs and PMs are the CEO's.
+        include = (role === 'DESIGNER' || role === 'QC' || role === 'QC_REVIEWER');
       } else if (actor.role === 'CEO') {
         include = (role === 'TEAM_LEAD' || role === 'PM');
       }
