@@ -1500,6 +1500,118 @@ var StaffOnboarding = (function () {
   // ============================================================
   // PUBLIC API
   // ============================================================
+  // ============================================================
+  // Offboarding — two steps (2026-12-09, PBG)
+  //
+  // endStaff:        sets effective_to = lastDay on the person's one open
+  //                  row. active stays TRUE on purpose — PayrollEngine's
+  //                  buildStaffCache_ drops active=FALSE rows before it
+  //                  looks at dates, so deactivating before the last
+  //                  month they worked has been paid would skip their pay.
+  //                  Effective dating alone removes them from anything
+  //                  resolved as of a later date (ratings lists, payroll
+  //                  for later months, team views).
+  // deactivateStaff: sets active=FALSE on all their rows (blocks portal
+  //                  login — RBAC checks active, not effective_to). Run it
+  //                  only after their final payroll. Requires endStaff first.
+  // ============================================================
+
+  /**
+   * Ends a person's current DIM_STAFF_ROSTER row on lastDay. Refuses while
+   * any active person still reports to them on an open row — reassign
+   * those first with changeSupervisor(). CEO + Admin only. Idempotent.
+   *
+   * @param {string} actorEmail
+   * @param {string} personCode
+   * @param {string} lastDay  'YYYY-MM-DD' — last day they work (inclusive)
+   * @returns {{ personCode: string, changed: boolean, reason: string }}
+   */
+  function endStaff(actorEmail, personCode, lastDay) {
+    var actor = RBAC.resolveActor(actorEmail);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.ADMIN_CONFIG);
+
+    personCode = String(personCode || '').trim().toUpperCase();
+    lastDay    = String(lastDay || '').trim();
+    if (!personCode) throw new Error('StaffOnboarding.endStaff: personCode is required');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDay)) {
+      throw new Error('StaffOnboarding.endStaff: lastDay must be YYYY-MM-DD, got "' + lastDay + '"');
+    }
+
+    var all  = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: MODULE }) || [];
+    var mine = all.filter(function (r) { return String(r.person_code || '').trim().toUpperCase() === personCode; });
+    if (mine.length === 0) throw new Error('StaffOnboarding.endStaff: no DIM_STAFF_ROSTER row for "' + personCode + '"');
+
+    var open = mine.filter(function (r) { return !String(r.effective_to || '').trim(); });
+    if (open.length === 0) {
+      var ended = mine.some(function (r) { return toIsoDateStr_(r.effective_to) === lastDay; });
+      if (ended) return { personCode: personCode, changed: false, reason: 'already_ended' };
+      throw new Error('StaffOnboarding.endStaff: "' + personCode + '" has no open row to end, and none ends on ' + lastDay);
+    }
+    if (open.length > 1) {
+      throw new Error('StaffOnboarding.endStaff: "' + personCode + '" has ' + open.length +
+                      ' open rows — clean up the duplicates first');
+    }
+    var from = toIsoDateStr_(open[0].effective_from);
+    if (from && lastDay < from) {
+      throw new Error('StaffOnboarding.endStaff: lastDay ' + lastDay + ' is before the open row\'s effective_from ' +
+                      from + ' — that would be an inverted validity window');
+    }
+
+    var reports = all.filter(function (r) {
+      return String(r.supervisor_code || '').trim().toUpperCase() === personCode &&
+             !String(r.effective_to || '').trim() &&
+             String(r.active || '').toUpperCase().trim() === 'TRUE';
+    }).map(function (r) { return String(r.person_code || '').trim(); });
+    if (reports.length > 0) {
+      throw new Error('StaffOnboarding.endStaff: ' + reports.join(', ') + ' still report to ' + personCode +
+                      ' — reassign them with changeSupervisor() first');
+    }
+
+    var res = DAL.updateWhere(Config.TABLES.DIM_STAFF_ROSTER,
+      { person_code: open[0].person_code, effective_to: '' },
+      { effective_to: lastDay },
+      { callerModule: MODULE });
+    if (!res || res.updated !== 1) {
+      throw new Error('StaffOnboarding.endStaff: expected to end exactly 1 row for "' + personCode +
+                      '", updated ' + (res ? res.updated : 0));
+    }
+    Logger.info('STAFF_ENDED', { module: MODULE, person_code: personCode, last_day: lastDay,
+                                 actor: actor.personCode });
+    return { personCode: personCode, changed: true, reason: 'ended' };
+  }
+
+  /**
+   * Sets active=FALSE on every DIM_STAFF_ROSTER row of a person whose rows
+   * are all already ended (endStaff first). Blocks portal login. Run only
+   * after their final payroll. CEO + Admin only. Idempotent.
+   *
+   * @param {string} actorEmail
+   * @param {string} personCode
+   * @returns {{ personCode: string, changed: boolean, rows: number }}
+   */
+  function deactivateStaff(actorEmail, personCode) {
+    var actor = RBAC.resolveActor(actorEmail);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.ADMIN_CONFIG);
+
+    personCode = String(personCode || '').trim().toUpperCase();
+    var mine = (DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: MODULE }) || [])
+      .filter(function (r) { return String(r.person_code || '').trim().toUpperCase() === personCode; });
+    if (mine.length === 0) throw new Error('StaffOnboarding.deactivateStaff: no DIM_STAFF_ROSTER row for "' + personCode + '"');
+    if (mine.some(function (r) { return !String(r.effective_to || '').trim(); })) {
+      throw new Error('StaffOnboarding.deactivateStaff: "' + personCode + '" still has an open row — run endStaff() first');
+    }
+    var activeRows = mine.filter(function (r) { return String(r.active || '').toUpperCase().trim() === 'TRUE' || r.active === true; });
+    if (activeRows.length === 0) return { personCode: personCode, changed: false, rows: 0 };
+
+    var res = DAL.updateWhere(Config.TABLES.DIM_STAFF_ROSTER,
+      { person_code: mine[0].person_code },
+      { active: 'FALSE' },
+      { callerModule: MODULE });
+    Logger.info('STAFF_DEACTIVATED', { module: MODULE, person_code: personCode,
+                                       rows: res ? res.updated : 0, actor: actor.personCode });
+    return { personCode: personCode, changed: true, rows: res ? res.updated : 0 };
+  }
+
   return {
     /**
      * Onboard a new staff member. Writes DIM_STAFF_ROSTER + DIM_STAFF_BANKING.
@@ -1564,7 +1676,13 @@ var StaffOnboarding = (function () {
      * client account (REF_ACCOUNT_SUPERVISION). CEO + Admin only.
      * Idempotent on (clientCode, productCode, designerCode, supervisorCode, effectiveDate).
      */
-    assignAccountSupervisor: assignAccountSupervisor
+    assignAccountSupervisor: assignAccountSupervisor,
+
+    /** Offboarding step 1: end the person's open row on lastDay (active stays TRUE). */
+    endStaff: endStaff,
+
+    /** Offboarding step 2, after final payroll: active=FALSE on all rows (blocks login). */
+    deactivateStaff: deactivateStaff
   };
 
 }());
