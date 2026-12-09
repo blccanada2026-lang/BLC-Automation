@@ -17,7 +17,7 @@
 //   testJobCreateHandler_blankProductCode()
 //
 // Test actors:
-//   PM (JOB_CREATE allowed)  : sarty@blclotus.com  (TH_PM_EMAIL)
+//   PM (JOB_CREATE allowed)  : TH_PM_EMAIL (test-pm@test.blc.internal)
 //   Unknown (no RBAC entry)  : nobody@notinrbac.com (TH_UNKNOWN_EMAIL)
 // ============================================================
 

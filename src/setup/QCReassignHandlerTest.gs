@@ -14,9 +14,9 @@
 //   testQCReassignHandler_missingReviewerCode()
 //
 // Test actors:
-//   PM  (JOB_ALLOCATE allowed) : sarty@blclotus.com      (TH_PM_EMAIL)
-//   QC  (JOB_ALLOCATE denied)  : qc@blclotus.com         (TH_QC_EMAIL)
-//   DESIGNER (denied)          : designer@blclotus.com   (TH_DESIGNER_EMAIL)
+//   PM  (JOB_ALLOCATE allowed) : TH_PM_EMAIL (test-pm@test.blc.internal)
+//   QC  (JOB_ALLOCATE denied)  : TH_QC_EMAIL (test-qc@test.blc.internal)
+//   DESIGNER (denied)          : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
 //   Unknown  (no RBAC entry)   : nobody@notinrbac.com    (TH_UNKNOWN_EMAIL)
 //
 // Starting state: QC_REVIEW (via thSetupQCReviewJob_())

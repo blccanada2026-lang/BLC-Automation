@@ -94,7 +94,8 @@ var DAL = (function () {
 
     // ── Staging tables (Intake + Queue only) ────────────────
     'STG_RAW_INTAKE':        ['IntakeService'],
-    'STG_PROCESSING_QUEUE':  ['IntakeService', 'QueueProcessor', 'RetryManager', 'PortalData', 'DataSelfHealing'],
+    'STG_PROCESSING_QUEUE':  ['IntakeService', 'QueueProcessor', 'RetryManager', 'PortalData', 'DataSelfHealing',
+                              'ProcessingQueueCleanup'],
     'DEAD_LETTER_QUEUE':     ['DeadLetterHandler', 'QueueProcessor', 'DataIntegrityMonitorTest'],
 
     // ── FACT tables (handlers + migration only) ─────────────
@@ -426,6 +427,21 @@ var DAL = (function () {
       if (headers[i] !== '' && headers[i] !== null && headers[i] !== undefined) {
         obj[headers[i]] = (row[i] !== undefined) ? row[i] : '';
       }
+    }
+    // period_id read fix (2026-12-07, PROJECT_MEMORY §3.4): Sheets turns a
+    // written 'YYYY-MM' string into a Date, and rewriting the cell just
+    // re-converts it — so normalize on READ, for every table, old and new
+    // rows alike. Only real Date values are touched; a text period_id that
+    // disagrees with its partition tab is left as-is (a D7 reconciliation
+    // signal, not something to hide).
+    // The stored Date is the 1st of the month at midnight in the sheet's
+    // zone; +12h keeps it inside that month even if the script zone
+    // differs (same idea as ClientFeedback.normalizePeriodId_).
+    var pid = obj.period_id;
+    if (pid instanceof Date && !isNaN(pid.getTime())) {
+      var pd = new Date(pid.getTime() + 12 * 3600000);
+      var pm = String(pd.getMonth() + 1);
+      obj.period_id = pd.getFullYear() + '-' + (pm.length < 2 ? '0' + pm : pm);
     }
     return obj;
   }

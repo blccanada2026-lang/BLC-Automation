@@ -25,7 +25,7 @@
 // if you need it.
 //
 // Test actors:
-//   DESIGNER (WORK_LOG_SUBMIT allowed) : designer@blclotus.com  (TH_DESIGNER_EMAIL)
+//   DESIGNER (WORK_LOG_SUBMIT allowed) : TH_DESIGNER_EMAIL (test-designer@test.blc.internal)
 //   Unknown  (no RBAC entry)           : nobody@notinrbac.com   (TH_UNKNOWN_EMAIL)
 //
 // Starting state: IN_PROGRESS (via thSetupInProgressJob_())

@@ -29,6 +29,11 @@
 // safe to interpolate into HTML directly, no escaping needed.
 // ============================================================
 
+/**
+ * @param {string} personCode
+ * @returns {boolean} true if the email was handed to Gmail; false if it was
+ *   skipped (no roster row / no email) or failed. Never throws.
+ */
 function sendNewStaffOnboardingEmail_(personCode) {
   try {
     var rows = DAL.readWhere(
@@ -41,7 +46,7 @@ function sendNewStaffOnboardingEmail_(personCode) {
       Logger.warn('ONBOARDING_EMAIL_SKIPPED', {
         module: 'StaffOnboardingMailer', person_code: personCode, reason: 'roster row not found'
       });
-      return;
+      return false;
     }
 
     var email = String(row.email || '').trim();
@@ -49,7 +54,7 @@ function sendNewStaffOnboardingEmail_(personCode) {
       Logger.warn('ONBOARDING_EMAIL_SKIPPED', {
         module: 'StaffOnboardingMailer', person_code: personCode, reason: 'no email on file'
       });
-      return;
+      return false;
     }
 
     var role      = String(row.role || '').toUpperCase().trim();
@@ -79,10 +84,12 @@ function sendNewStaffOnboardingEmail_(personCode) {
     Logger.info('ONBOARDING_EMAIL_SENT', {
       module: 'StaffOnboardingMailer', person_code: personCode, role: role, email: email
     });
+    return true;
   } catch (e) {
     Logger.error('ONBOARDING_EMAIL_FAILED', {
       module: 'StaffOnboardingMailer', person_code: personCode, error: e.message
     });
+    return false;
   }
 }
 

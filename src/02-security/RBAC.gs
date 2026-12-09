@@ -1003,6 +1003,7 @@ var RBAC = (function () {
    * @param {string} tlPersonCode  person_code of the TEAM_LEAD/PM
    * @returns {Object}  { personCode: true, ... }
    */
+  // NOTE: unused in production code as of 2026-12 — PortalData.buildTeamCodes_ is the active implementation
   function buildTeamCodes(tlPersonCode) {
     var set = {};
 

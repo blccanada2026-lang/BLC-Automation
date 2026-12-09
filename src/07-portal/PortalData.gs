@@ -78,7 +78,7 @@ var PortalData = (function () {
       jobs:            jobs,
       stats:           stats,
       perms:           perms,
-      staffNameMap:    buildStaffNameMap_(),
+      staffNameMap:    scopedStaffNameMap_(actor, jobs),
       paystub_pending: paystubPending
     });
   }
@@ -141,17 +141,30 @@ var PortalData = (function () {
     return set;
   }
 
-  function buildStaffNameMap_() {
-    var map = {};
+  /**
+   * Client accounts a person is mapped to in REF_ACCOUNT_DESIGNER_MAP.
+   * @param {string} personCode
+   * @returns {Object}  { client_code: true, ... }
+   */
+  function qcAccountCodes_(personCode) {
+    var accounts = {};
+    var mapRows;
     try {
-      var rows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' });
-      for (var i = 0; i < rows.length; i++) {
-        var code = String(rows[i].person_code || '').trim().toUpperCase();
-        if (code) map[code] = String(rows[i].name || '').trim();
-      }
-    } catch (e) { /* fail open */ }
-    return map;
+      mapRows = DAL.readAll(Config.TABLES.REF_ACCOUNT_DESIGNER_MAP, { callerModule: 'PortalData' }) || [];
+    } catch (e) {
+      mapRows = [];   // fail closed — no account-based QC_REVIEW visibility
+    }
+    for (var i = 0; i < mapRows.length; i++) {
+      if (String(mapRows[i].designer_code || '').trim() !== personCode) continue;
+      var cc = String(mapRows[i].client_code || '').trim();
+      if (cc) accounts[cc] = true;
+    }
+    return accounts;
   }
+
+  // Finished/terminal job states — not shown to QC on teammates' jobs (B3).
+  var QC_INACTIVE_STATES_ = { COMPLETED: true, COMPLETED_BILLABLE: true, INVOICED: true,
+                              VOIDED: true, CANCELLED: true };
 
   function loadJobs_(actor) {
     var allRows;
@@ -186,19 +199,31 @@ var PortalData = (function () {
         return at === selfCode || at === selfEmail;
       });
     } else if (role === 'QC' || role === 'QC_REVIEWER') {
-      // TEAM scope via REF_ACCOUNT_DESIGNER_MAP — sees all designers on shared accounts
-      // PLUS own jobs and jobs where this actor is the assigned QC reviewer
-      var qcCode    = (actor.personCode || '').trim();
-      var qcEmail   = (actor.email      || '').toLowerCase();
-      var qcTeamCodes = buildTeamCodes_(qcCode);
-      qcTeamCodes[qcCode]   = true;
-      if (qcEmail) qcTeamCodes[qcEmail] = true;
+      // Security B3 (2026-12-07). Was: every job allocated to anyone who
+      // shares an account with this QC (buildTeamCodes_) — on any client,
+      // in any state (RKU: 1,582 jobs across 5 clients). Now only:
+      //   1. jobs allocated to this QC (they also design) — any state,
+      //   2. jobs where this QC is the assigned qc_reviewer_code,
+      //   3. ACTIVE jobs (not completed / invoiced / voided / cancelled) on
+      //      a client account this QC is mapped to in REF_ACCOUNT_DESIGNER_MAP.
+      //      Includes the QC_REVIEW queue AND teammates' in-progress jobs,
+      //      because QC staff log work on those (PROD 2026-12-07: 29 of RKU's
+      //      191 Sep–Dec work logs were on teammates' non-review SBS jobs).
+      // Lost: other clients' jobs and finished history on their accounts.
+      // PROD check: all 89 of RKU's Sep–Dec QC approvals were on SBS (their
+      // only mapped account). qc_reviewer_code is set only by
+      // QCReassignHandler and is empty on every PROD row today, so clause 2
+      // is a dormant hook until reassign is used.
+      var qcCode     = (actor.personCode || '').trim();
+      var qcEmail    = (actor.email      || '').toLowerCase().trim();
+      var qcAccounts = qcAccountCodes_(qcCode);
       allRows = allRows.filter(function (row) {
         var at       = String(row.allocated_to     || '').trim();
         var reviewer = String(row.qc_reviewer_code || '').trim();
-        return qcTeamCodes[at] === true
-            || qcTeamCodes[at.toLowerCase()] === true
-            || reviewer === qcCode;
+        if (at === qcCode || (qcEmail && at.toLowerCase() === qcEmail)) return true;
+        if (reviewer && reviewer === qcCode) return true;
+        return QC_INACTIVE_STATES_[String(row.current_state || '').trim()] !== true &&
+               qcAccounts[String(row.client_code || '').trim()] === true;
       });
     } else if (role === 'TEAM_LEAD') {
       // TEAM scope — jobs allocated to this TL themselves OR their direct reports.
@@ -258,6 +283,34 @@ var PortalData = (function () {
   // ============================================================
   // SECTION 3b: buildStaffNameMap_
   // ============================================================
+
+  /**
+   * Security B4 (2026-12-07): the staffNameMap sent to the browser.
+   * The full map (every active person's code AND email -> name) used to
+   * go to every portal user. The only client consumer is the leader
+   * workload panel (PortalView renderWorkloadPanel), which looks up the
+   * allocated_to of jobs already in the user's scoped job list. So the
+   * map is limited to the user themself plus the allocated_to keys of
+   * their visible jobs — identical UI output, no staff directory leak.
+   * Keys are copied exactly (no case folding) to keep the panel's
+   * "skip if not in map" filter behaving as before.
+   *
+   * @param {Object}   actor
+   * @param {Object[]} jobs   Scope-filtered jobs from loadJobs_
+   * @returns {Object}
+   */
+  function scopedStaffNameMap_(actor, jobs) {
+    var full = buildStaffNameMap_();
+    var out  = {};
+    function add(key) {
+      key = String(key || '').trim();
+      if (key && Object.prototype.hasOwnProperty.call(full, key)) out[key] = full[key];
+    }
+    add(actor.personCode);
+    add(String(actor.email || '').toLowerCase());
+    for (var i = 0; i < (jobs || []).length; i++) add(jobs[i].allocated_to);
+    return out;
+  }
 
   /** Returns { personCode: displayName, email: displayName } for all staff. Fails silently. */
   function buildStaffNameMap_() {
@@ -446,6 +499,11 @@ var PortalData = (function () {
 
     // ── 1. Load staff name map — ACTIVE staff only ───────────
     var staffNameMap  = {};
+    // person_code → supervisor_code from the CURRENT roster row (SCD-2:
+    // a supervisor change closes the old row with effective_to < today).
+    // Used by the CEO/PM Team Hours view to group people by TL.
+    var supervisorMap = {};
+    var todayIso      = new Date().toISOString().substring(0, 10);
     try {
       var staffRows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' });
       for (var s = 0; s < staffRows.length; s++) {
@@ -455,6 +513,8 @@ var PortalData = (function () {
         var code = String(sr.person_code || '').trim();
         if (!code) continue;
         staffNameMap[code] = String(sr.name || code);
+        var srTo = pdToIsoDate_(sr.effective_to);
+        if (!srTo || srTo >= todayIso) supervisorMap[code] = String(sr.supervisor_code || '').trim();
       }
     } catch (e) { /* table may not exist yet */ }
 
@@ -510,9 +570,12 @@ var PortalData = (function () {
       var qc     = Math.round(hentry.qc     * 100) / 100;
       var total  = Math.round((design + qc) * 100) / 100;
       if (total <= 0) continue; // net-zero or reversed entries — hide from display
+      var supCode = supervisorMap[hcode] || '';
       teamHours.push({
-        person_code:  hcode,
-        name:         staffNameMap[hcode],
+        person_code:     hcode,
+        name:            staffNameMap[hcode],
+        supervisor_code: supCode,
+        supervisor_name: supCode ? (staffNameMap[supCode] || supCode) : '',
         design_hours: design,
         qc_hours:     qc,
         total_hours:  total
@@ -737,6 +800,20 @@ var PortalData = (function () {
       throw e;
     }
 
+    return JSON.stringify(rateesFor_(actor, quarterPeriodId, allStaff).ratees);
+  }
+
+  /**
+   * The ratee list for a rater — shared by getMyRatees (what the rating page
+   * shows) and submitRating's authorization guard (B1), so the two can never
+   * disagree.
+   *
+   * @param {Object}   actor            resolved rater { role, personCode }
+   * @param {string}   quarterPeriodId  'YYYY-Qn'
+   * @param {Object[]} allStaff         DIM_STAFF_ROSTER rows
+   * @returns {{ ratees: Object[], resolved: Object }}  resolved = person_code → roster row as of the rating date
+   */
+  function rateesFor_(actor, quarterPeriodId, allStaff) {
     // Task 2 (effective-dating): resolve each person_code to the ONE
     // DIM_STAFF_ROSTER row valid as of min(quarter end, today) — see
     // ratingAsOfDate_()'s own comment for the full business-rule
@@ -769,7 +846,7 @@ var PortalData = (function () {
         }
       }
     }
-    return JSON.stringify(ratees);
+    return { ratees: ratees, resolved: resolved };
   }
 
   // ============================================================
@@ -820,6 +897,30 @@ var PortalData = (function () {
 
     if (!rateeCode) throw new Error('PortalData.submitRating: ratee_code is required.');
     if (!qPid)      throw new Error('PortalData.submitRating: quarter_period_id is required.');
+
+    // ── Security B1 (2026-12-07): ratee must belong to this rater ──
+    // Allowed only if (a) rateeCode is on the rater's own ratee list (the
+    // same list getMyRatees shows), or (b) the rater is CEO and the ratee's
+    // pm_code is the CEO — the CEO acting as PM (e.g. DBG, AR001, DBS).
+    // Without this, any TL could overwrite any designer's TL score.
+    var rosterRows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: 'PortalData' }) || [];
+    var rateeInfo  = rateesFor_(actor, qPid, rosterRows);
+    var onList     = rateeInfo.ratees.some(function (r) { return r.person_code === rateeCode; });
+    var rateeRow   = rateeInfo.resolved[rateeCode];
+    // pm_code may name the CEO by the CEO's own actor code (e.g. RAJ) or by
+    // the roster's CEO row code (PROD: DBG/AR001 have pm_code 'CEO' while
+    // the CEO login resolves to personCode 'RAJ') — accept either.
+    var pmCode     = rateeRow ? String(rateeRow.pm_code || '').trim() : '';
+    var pmRow      = pmCode ? rateeInfo.resolved[pmCode] : null;
+    var ceoAsPm    = actor.role === 'CEO' && !!pmCode &&
+                     (pmCode === String(actor.personCode || '').trim() ||
+                      (!!pmRow && String(pmRow.role || '').toUpperCase().trim() === 'CEO'));
+    if (!onList && !ceoAsPm) {
+      Logger.warn('QB_RATING_UNAUTHORIZED', { module: 'PortalData',
+        rater: actor.personCode, rater_role: actor.role, ratee: rateeCode, period: qPid });
+      throw new Error('PortalData.submitRating: ' + actor.personCode + ' is not authorized to rate ' +
+                      rateeCode + ' for ' + qPid + ' — they are not on your rating list.');
+    }
 
     var scores = [sq, ss, sc, si];
     for (var v = 0; v < scores.length; v++) {
@@ -1539,7 +1640,7 @@ var PortalData = (function () {
       jobs:              jobs,
       stats:             stats,
       perms:             perms,
-      staffNameMap:      buildStaffNameMap_(),
+      staffNameMap:      scopedStaffNameMap_(targetActor, jobs),
       my_hours:          myHours,
       previewMode:       true,
       previewPersonCode: targetPersonCode

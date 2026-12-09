@@ -39,7 +39,7 @@
 // assertActorExists_() would throw INVALID_ACTOR on the nil email.
 /** DESIGNER actor — SOP_SAVE=true. */
 var SCH_DESIGNER_ACTOR = {
-  email:         'designer@blclotus.com',
+  email:         'test-designer@test.blc.internal',   // = TH_DESIGNER_EMAIL (see load-order note above)
   personCode:    'DS1',
   role:          'DESIGNER',
   displayName:   'Test Designer',

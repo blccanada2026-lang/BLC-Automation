@@ -20,7 +20,7 @@
 //   testWLC_negativeHoursGuard_reject
 //
 // Test actors:
-//   DESIGNER   : designer@blclotus.com   (TH_DESIGNER_EMAIL, DS1) — supervisor_code SDA
+//   DESIGNER   : TH_DESIGNER_EMAIL (test-designer@test.blc.internal, DS1) — supervisor_code SDA
 //   TEAM_LEAD  : nairscanada@gmail.com   (NTL) — seeded by seedTestStaff()
 //   Team member of NTL : seeded locally by this file — WLC_TEAM_MEMBER_CODE/EMAIL,
 //     supervisor_code 'NTL' (Path 2 of RBAC.buildTeamCodes).
@@ -561,20 +561,48 @@ function testWLC_negativeHoursGuard_reject() {
 }
 
 // ============================================================
-// RUNNER — executes all 10 tests and prints combined summary
+// RUNNERS
+//   runWorkLogCorrectionTests_batch1() — tests 1–5  (6-min accounts)
+//   runWorkLogCorrectionTests_batch2() — tests 6–10 (6-min accounts)
+//   runWorkLogCorrectionTests()        — all 10 in one execution
+//                                        (30-min accounts / runV3HandlerTests)
+// Each runner seeds and cleans up on its own, so a batch is safe to run
+// alone in a fresh execution.
 // ============================================================
 
+function wlcBatch1_() {
+  return [
+    testWLC_amendOwnAsDesigner_pass,
+    testWLC_amendOtherAsDesigner_reject,
+    testWLC_amendTeamMemberAsTeamLead_pass,
+    testWLC_amendNonTeamAsTeamLead_reject,
+    testWLC_amendAnyAsPM_pass
+  ];
+}
+
+function wlcBatch2_() {
+  return [
+    testWLC_voidPeriodClosedAsDesigner_reject,
+    testWLC_voidPeriodClosedAsPM_pass,
+    testWLC_reassignAsDesigner_reject,
+    testWLC_reassignAsTeamLead_pass,
+    testWLC_negativeHoursGuard_reject
+  ];
+}
+
 /**
- * Run all WorkLogCorrectionHandler tests and return aggregate counters.
+ * Seeds, runs the given tests, prints a summary and cleans up.
+ * @param {string} label
+ * @param {Function[]} tests
  * @returns {{ passed: number, failed: number }}
  */
-function runWorkLogCorrectionTests() {
+function wlcRunTests_(label, tests) {
   if (!Config.isDev()) {
     throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
   }
   console.log('');
   console.log('═══════════════════════════════════════════════════════');
-  console.log('  WORK LOG CORRECTION HANDLER TEST SUITE (10 tests)');
+  console.log('  WORK LOG CORRECTION HANDLER TEST SUITE — ' + label + ' (' + tests.length + ' tests)');
   console.log('═══════════════════════════════════════════════════════');
 
   seedTestStaff();
@@ -582,19 +610,6 @@ function runWorkLogCorrectionTests() {
   wlcSeedFreshDesigner_();
 
   var suiteCounters = { passed: 0, failed: 0 };
-  var tests = [
-    testWLC_amendOwnAsDesigner_pass,
-    testWLC_amendOtherAsDesigner_reject,
-    testWLC_amendTeamMemberAsTeamLead_pass,
-    testWLC_amendNonTeamAsTeamLead_reject,
-    testWLC_amendAnyAsPM_pass,
-    testWLC_voidPeriodClosedAsDesigner_reject,
-    testWLC_voidPeriodClosedAsPM_pass,
-    testWLC_reassignAsDesigner_reject,
-    testWLC_reassignAsTeamLead_pass,
-    testWLC_negativeHoursGuard_reject
-  ];
-
   for (var i = 0; i < tests.length; i++) {
     DAL._resetApiCallCount();
     var c = tests[i]();
@@ -615,4 +630,39 @@ function runWorkLogCorrectionTests() {
 
   thCleanupTestArtifacts_();
   return suiteCounters;
+}
+
+/**
+ * Tests 1–5 (amend paths). Fits a 6-minute execution.
+ * @returns {{ passed: number, failed: number }}
+ */
+function runWorkLogCorrectionTests_batch1() {
+  if (!Config.isDev()) {
+    throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
+  }
+  return wlcRunTests_('batch 1/2', wlcBatch1_());
+}
+
+/**
+ * Tests 6–10 (void, reassign, negative-hours paths). Fits a 6-minute execution.
+ * @returns {{ passed: number, failed: number }}
+ */
+function runWorkLogCorrectionTests_batch2() {
+  if (!Config.isDev()) {
+    throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
+  }
+  return wlcRunTests_('batch 2/2', wlcBatch2_());
+}
+
+/**
+ * Run all 10 WorkLogCorrectionHandler tests in one execution (seeds and
+ * cleans up once). Can exceed the 6-minute quota on a slow DEV sheet —
+ * use the two batch runners there.
+ * @returns {{ passed: number, failed: number }}
+ */
+function runWorkLogCorrectionTests() {
+  if (!Config.isDev()) {
+    throw new Error('Test suite cannot run in PROD. Switch to DEV environment.');
+  }
+  return wlcRunTests_('all', wlcBatch1_().concat(wlcBatch2_()));
 }

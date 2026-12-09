@@ -223,6 +223,11 @@ function checkOrphanedWorkLogs_(monthPartitionOverride, jobFilter) {
 // Not fixable through append-only DAL — requires in-place cell update (DAL.patchFactRows).
 // Re-enable when DAL.patchFactRows is built and a proper in-place fix is applied.
 //
+// UPDATE 2026-12-07: DAL.rowToObject_ now returns any Date-valued period_id
+// as 'YYYY-MM' on read, so the Sheets-coerced Date rows above no longer reach
+// this check at all. It now flags only genuinely bad TEXT (blank, or a
+// non-YYYY-MM string). Candidate for re-enabling at normal severity.
+//
 // The WORK_LOG_PERIOD_FIXED exclusion below (idempotency_key prefix-
 // stripping) is left in place and still correct for whatever fraction
 // of malformed rows a FUTURE, non-coercion-affected fix event produces

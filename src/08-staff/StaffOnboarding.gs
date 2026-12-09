@@ -66,6 +66,10 @@ var StaffOnboarding = (function () {
   // Both now reference this one constant.
   var VALID_ONBOARD_ROLES_ = { DESIGNER: 1, QC: 1, TEAM_LEAD: 1, PM: 1, CEO: 1, ADMIN: 1, HR_ACCOUNTING: 1 };
 
+  // Max welcome emails per bulkOnboardStaff() run — safety net under the
+  // daily Gmail send quota, not a business rule.
+  var BULK_EMAIL_CAP_ = 50;
+
   // ── Folder name for generated contracts in Google Drive ─────
   var CONTRACT_FOLDER_NAME = 'BLC Contractor Agreements';
 
@@ -739,7 +743,15 @@ var StaffOnboarding = (function () {
    * Auth: CEO + ADMIN (ADMIN_CONFIG).
    *
    * @param {string} actorEmail
-   * @returns {{ total: number, created: number, skipped: number, errors: number, results: Object[] }}
+   * Sends each newly created staff member the welcome email
+   * (StaffOnboardingMailer.gs), capped at BULK_EMAIL_CAP_ per run to stay
+   * well inside the daily Gmail quota. Past the cap, onboarding continues
+   * without email; those person_codes are logged so the email can be sent
+   * later. An email failure never fails the onboard.
+   *
+   * @returns {{ total: number, created: number, skipped: number, errors: number,
+   *             emails_sent: number, emails_failed: number, emails_skipped_quota: number,
+   *             results: Object[], partial: boolean }}
    */
   function bulkOnboardStaff(actorEmail) {
     var actor = RBAC.resolveActor(actorEmail);
@@ -757,10 +769,14 @@ var StaffOnboarding = (function () {
     }
 
     if (!importRows || importRows.length === 0) {
-      return { total: 0, created: 0, skipped: 0, errors: 0, results: [], partial: false };
+      return { total: 0, created: 0, skipped: 0, errors: 0, results: [], partial: false,
+               emails_sent: 0, emails_failed: 0, emails_skipped_quota: 0 };
     }
 
-    var summary = { total: 0, created: 0, skipped: 0, errors: 0, results: [], partial: false };
+    var summary = { total: 0, created: 0, skipped: 0, errors: 0, results: [], partial: false,
+                    emails_sent: 0, emails_failed: 0, emails_skipped_quota: 0 };
+    var emailAttempts      = 0;   // counts toward the cap whether or not the send succeeded
+    var codesWithoutEmail  = [];
 
     for (var i = 0; i < importRows.length; i++) {
       if (i > 0 && i % 20 === 0 && HealthMonitor.isApproachingLimit()) {
@@ -801,6 +817,23 @@ var StaffOnboarding = (function () {
 
         if (result.isNew) {
           summary.created++;
+
+          // ── Best-effort welcome email, capped per run ──────────
+          if (emailAttempts < BULK_EMAIL_CAP_) {
+            emailAttempts++;
+            try {
+              if (sendNewStaffOnboardingEmail_(personCode) === true) summary.emails_sent++;
+              else summary.emails_failed++;
+            } catch (mailErr) {
+              summary.emails_failed++;
+              Logger.warn('BULK_ONBOARD_EMAIL_FAILED', {
+                module: MODULE, person_code: personCode, error: mailErr.message
+              });
+            }
+          } else {
+            summary.emails_skipped_quota++;
+            codesWithoutEmail.push(personCode);
+          }
         } else {
           summary.skipped++;
         }
@@ -851,6 +884,15 @@ var StaffOnboarding = (function () {
       }
     }
 
+    if (codesWithoutEmail.length > 0) {
+      Logger.warn('BULK_ONBOARD_EMAIL_QUOTA_GUARD', {
+        module:  MODULE,
+        message: 'Email quota guard: stopped sending welcome emails after ' + BULK_EMAIL_CAP_ +
+                 ', remaining staff onboarded without email notification',
+        person_codes_without_email: codesWithoutEmail
+      });
+    }
+
     Logger.info('BULK_ONBOARD_COMPLETE', {
       module:  MODULE,
       message: 'Bulk staff import complete',
@@ -858,6 +900,9 @@ var StaffOnboarding = (function () {
       created: summary.created,
       skipped: summary.skipped,
       errors:  summary.errors,
+      emails_sent:          summary.emails_sent,
+      emails_failed:        summary.emails_failed,
+      emails_skipped_quota: summary.emails_skipped_quota,
       actor:   actorEmail
     });
 
