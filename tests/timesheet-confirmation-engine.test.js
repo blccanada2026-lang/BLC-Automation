@@ -240,3 +240,7 @@ test('getDefaultPeriod = most recent closed half-month', () => {
   expect(E().getDefaultPeriod(new Date(2026, 11, 15))).toBe('2026-11B');
   expect(E().getDefaultPeriod(new Date(2026, 11, 16))).toBe('2026-12A');
 });
+
+test('getRecentPeriods steps back across the year boundary', () => {
+  expect(E().getRecentPeriods(4, new Date(2027, 0, 20))).toEqual(['2027-01A', '2026-12B', '2026-12A', '2026-11B']);
+});

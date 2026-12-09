@@ -375,6 +375,9 @@ var PortalData = (function () {
       // Timesheet-for-any-period feature, CEO/HR_ACCOUNTING only — RBAC
       // matrix already gates TIMESHEET_GENERATE to CEO/SYSTEM/HR_ACCOUNTING.
       canGenerateTimesheet: RBAC.hasPermission(actor, RBAC.ACTIONS.TIMESHEET_GENERATE),
+      // Priority 1 (2026-12-09): "Confirm My Hours" panel. The CEO/HR
+      // tracker uses canGenerateTimesheet (same gate as the server side).
+      canConfirmTimesheet:  RBAC.hasPermission(actor, RBAC.ACTIONS.TIMESHEET_CONFIRM),
       // Payout Statement preview, CEO/HR_ACCOUNTING only — RBAC matrix
       // already gates PAYROLL_PREVIEW to CEO/SYSTEM/HR_ACCOUNTING (no
       // matrix change needed, see design spec §6).

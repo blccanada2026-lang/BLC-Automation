@@ -90,6 +90,18 @@ var TimesheetConfirmationEngine = (function () {
     return y + '-' + (m < 10 ? '0' : '') + m + half;
   }
 
+  /** The n most recent closed half-month periods, newest first. */
+  function getRecentPeriods(n, now) {
+    var out = [getDefaultPeriod(now)];
+    while (out.length < (n || 6)) {
+      var last = out[out.length - 1], y = +last.substring(0, 4), m = +last.substring(5, 7);
+      if (last.charAt(7) === 'B') { out.push(last.substring(0, 7) + 'A'); continue; }
+      m -= 1; if (m === 0) { m = 12; y -= 1; }
+      out.push(y + '-' + (m < 10 ? '0' : '') + m + 'B');
+    }
+    return out;
+  }
+
   function truthy_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 
   function isoOf_(v) { return v instanceof Date ? v.toISOString() : String(v || ''); }
@@ -380,6 +392,7 @@ var TimesheetConfirmationEngine = (function () {
     STATUS:                  STATUS,
     CLIENT_STATE:            CLIENT_STATE,
     getDefaultPeriod:        getDefaultPeriod,
+    getRecentPeriods:        getRecentPeriods,
     getClientLock:           getClientLock,
     validateMarkSent:        validateMarkSent,
     partitionOf:             partitionOf,
