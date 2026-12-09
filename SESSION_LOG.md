@@ -22,6 +22,10 @@
   - JobStartHandler has no ownership check: any designer, QC user or guest can start any job. Fix needs approval (RBAC).
   - TestRunner `SUITE_PERIOD_ID` is fixed at '2026-04'.
 - **New Version redeploy REQUIRED** (Portal.gs, PortalData.gs and PortalView.html changed).
+- **2026-12-09 Priority 1 timesheet confirmation, steps 1–6 (branch `feat/timesheet-confirmation`, DEV only, NOT on main or PROD):**
+  - Built: `FACT_TIMESHEET_CONFIRMATIONS` (partitioned by the confirmed period's month), `TimesheetConfirmationEngine` (reuses `ClientTimesheetEngine.getAllEntries`), `TimesheetConfirmationHandler` (2 form types), `TimesheetConfirmationPortal.gs`, Confirm My Hours panel and CEO/HR tracker.
+  - CTO decisions: TIMESHEET_CONFIRM (own hours only; CEO/HR on behalf, `confirmed_on_behalf`); no hard close, "Mark as Sent" locks a client.
+  - Next: Raj's DEV UAT → steps 7 (emails/reminders), 8 (GAS DEV suite), 9 (triggers). New Version redeploy needed at the PROD release.
 - **2026-12-09 queue cleanup for FAILED rows (in PROD):**
   - All 141 FAILED rows are June–July test-harness leftovers, every one marked by `clearStalePendingItems_`. That helper fails ALL pending items, so rows are matched on the error message AND a test identifier.
   - 5 are test allocations on the real SBS job 2606-7020-A. They're flagged and included.
