@@ -1,0 +1,184 @@
+/**
+ * timesheet-confirmation-engine.test.js — Priority 1 step 2 (2026-12-09)
+ * Real ClientTimesheetEngine aggregation + TimesheetConfirmationEngine over
+ * an in-memory DAL. Synthetic actors/clients only (R10).
+ */
+const fs   = require('fs');
+const path = require('path');
+function loadSrc(rel) { (0, eval)(fs.readFileSync(path.join(__dirname, rel), 'utf8')); }
+
+const CONF = 'FACT_TIMESHEET_CONFIRMATIONS';
+let store, confPartitionMissing;
+
+function wl(job, actor, date, hours, extra) {
+  return Object.assign({ job_number: job, actor_code: actor, work_date: date, hours: hours, event_type: 'WORK_LOG_SUBMITTED' }, extra || {});
+}
+function conf(person, client, action, total, hash, extra) {
+  return Object.assign({ event_id: 'E' + Math.random(), period_id: '2026-12A', person_code: person, client_code: client,
+                         action: action, total_hours: total, entries_hash: hash, dispute_notes: '' }, extra || {});
+}
+
+beforeEach(() => {
+  confPartitionMissing = false;
+  store = {
+    'VW_JOB_CURRENT_STATE': [
+      { job_number: 'BLC-90001', client_code: 'TEST-CLIENT', product_code: 'TEST-PROD', client_job_ref: 'R1' },
+      { job_number: 'BLC-90002', client_code: 'TEST-CLIENT', product_code: 'TEST-PROD', client_job_ref: 'R2' },
+      { job_number: 'BLC-90003', client_code: 'TEST-CLIENT-B', product_code: 'TEST-PROD', client_job_ref: 'R3' }
+    ],
+    'FACT_WORK_LOGS|2026-12': [
+      wl('BLC-90001', 'DS1', '2026-12-02', 3),
+      wl('BLC-90001', 'DS1', '2026-12-04', 2),
+      wl('BLC-90002', 'DS1', '2026-12-05', 1),
+      wl('BLC-90002', 'QC1', '2026-12-06', 1.5),
+      wl('BLC-90003', 'DS1', '2026-12-07', 4),
+      wl('BLC-90003', 'DS1', '2026-12-20', 9),          // 12B — outside 12A window
+      wl('BLC-90001', 'QC1', '2026-12-03', 2),
+      wl('BLC-90001', 'QC1', '2026-12-03', -2, { event_type: 'WORK_LOG_AMENDED' })   // nets to zero
+    ],
+    'DIM_CLIENT_MASTER': [{ client_code: 'TEST-CLIENT', client_name: 'Test Client' },
+                          { client_code: 'TEST-CLIENT-B', client_name: 'Test Client B' }],
+    'DIM_STAFF_ROSTER':  [{ person_code: 'DS1', name: 'Test Designer' }, { person_code: 'QC1', name: 'Test QC' }]
+  };
+  store[CONF + '|2026-12'] = [];
+  global.Config = { TABLES: { FACT_WORK_LOGS: 'FACT_WORK_LOGS', VW_JOB_CURRENT_STATE: 'VW_JOB_CURRENT_STATE',
+    DIM_CLIENT_MASTER: 'DIM_CLIENT_MASTER', DIM_STAFF_ROSTER: 'DIM_STAFF_ROSTER', DIM_PRODUCT_RATES: 'DIM_PRODUCT_RATES',
+    FACT_TIMESHEET_CONFIRMATIONS: CONF } };
+  global.DAL = { readAll: (t, o) => {
+    const key = o && o.periodId ? t + '|' + o.periodId : t;
+    if (t === CONF && confPartitionMissing) { const e = new Error('[DAL:SHEET_NOT_FOUND]'); e.code = 'SHEET_NOT_FOUND'; throw e; }
+    if (t === CONF && !(key in store)) throw Object.assign(new Error('wrong partition ' + key), { code: 'SHEET_NOT_FOUND_UNEXPECTED' });
+    return (store[key] || []).slice();
+  } };
+  global.Logger = { info() {}, warn() {}, error() {} };
+  global.isMigratedWorkLog = () => false;
+  loadSrc('../src/11-reporting/ClientTimesheetEngine.gs');
+  loadSrc('../src/11-reporting/TimesheetConfirmationEngine.gs');
+});
+
+const E = () => TimesheetConfirmationEngine;
+const lineHash = (lines) => E().hashLines(lines);
+
+describe('reuse of ClientTimesheetEngine', () => {
+  test('per-client getEntries output is unchanged (no client_code field added)', () => {
+    const per = ClientTimesheetEngine.getEntries('TEST-CLIENT', '2026-12A');
+    expect(per.map(e => [e.job_number, e.designer_code, e.hours])).toEqual(
+      [['BLC-90001', 'DS1', 5], ['BLC-90002', 'DS1', 1], ['BLC-90002', 'QC1', 1.5]]);
+    per.forEach(e => expect(e).not.toHaveProperty('client_code'));
+  });
+  test('getAllEntries = union of per-client entries, each tagged with client_code', () => {
+    const all = ClientTimesheetEngine.getAllEntries('2026-12A');
+    const strip = (e) => { const c = Object.assign({}, e); delete c.client_code; return c; };
+    expect(all.filter(e => e.client_code === 'TEST-CLIENT').map(strip)).toEqual(ClientTimesheetEngine.getEntries('TEST-CLIENT', '2026-12A'));
+    expect(all.filter(e => e.client_code === 'TEST-CLIENT-B').map(strip)).toEqual(ClientTimesheetEngine.getEntries('TEST-CLIENT-B', '2026-12A'));
+  });
+});
+
+describe('getDesignerTimesheet', () => {
+  test('groups the person\'s lines by client with totals and hash; window + netting from the client sheet', () => {
+    const t = E().getDesignerTimesheet('ds1', '2026-12A');
+    expect(t.person_code).toBe('DS1');
+    expect(t.total_hours).toBe(10);
+    expect(t.clients.map(c => [c.client_code, c.client_name, c.total_hours, c.status])).toEqual(
+      [['TEST-CLIENT', 'Test Client', 6, 'PENDING'], ['TEST-CLIENT-B', 'Test Client B', 4, 'PENDING']]);
+    expect(t.clients[0].lines.map(l => [l.job_number, l.work_date, l.hours])).toEqual(
+      [['BLC-90001', '2026-12-02', 5], ['BLC-90002', '2026-12-05', 1]]);
+    expect(t.clients[0].entries_hash).toBe(lineHash([{ job_number: 'BLC-90001', hours: 5 }, { job_number: 'BLC-90002', hours: 1 }]));
+  });
+  test('a person with no hours gets an empty list', () => {
+    expect(E().getDesignerTimesheet('NOBODY', '2026-12A')).toMatchObject({ total_hours: 0, clients: [] });
+  });
+  test('invalid period throws', () => {
+    expect(() => E().getDesignerTimesheet('DS1', '2026-12')).toThrow(/invalid period/);
+  });
+});
+
+describe('status rules', () => {
+  const h = () => E().getDesignerTimesheet('DS1', '2026-12A').clients[0].entries_hash;
+
+  test('no partition yet → everyone PENDING (not an error)', () => {
+    confPartitionMissing = true;
+    expect(E().getConfirmationStatus('2026-12A').summary).toMatchObject({ people: 2, pending: 2, confirmed: 0 });
+  });
+
+  test('matching CONFIRMED counts; client ready only when all on it confirm', () => {
+    const hash = h();
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, hash));
+    expect(E().isClientReady('TEST-CLIENT', '2026-12A')).toBe(false);          // QC1 still pending
+    const qcHash = lineHash([{ job_number: 'BLC-90002', hours: 1.5 }]);
+    store[CONF + '|2026-12'].push(conf('QC1', 'TEST-CLIENT', 'CONFIRMED', 1.5, qcHash));
+    expect(E().isClientReady('TEST-CLIENT', '2026-12A')).toBe(true);
+    expect(E().getAllReadyClients('2026-12A')).toEqual(['TEST-CLIENT']);
+  });
+
+  test('hours changed after confirming → PENDING with changed_since_confirmed', () => {
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h()));
+    store['FACT_WORK_LOGS|2026-12'].push(wl('BLC-90002', 'DS1', '2026-12-08', 0.5));
+    const c = E().getDesignerTimesheet('DS1', '2026-12A').clients[0];
+    expect(c).toMatchObject({ status: 'PENDING', changed_since_confirmed: true, total_hours: 6.5 });
+  });
+
+  test('hours moved between jobs at the same total still invalidates the confirmation', () => {
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h()));
+    store['FACT_WORK_LOGS|2026-12'].push(wl('BLC-90001', 'DS1', '2026-12-09', -1, { event_type: 'WORK_LOG_AMENDED' }));
+    store['FACT_WORK_LOGS|2026-12'].push(wl('BLC-90002', 'DS1', '2026-12-09', 1));
+    const c = E().getDesignerTimesheet('DS1', '2026-12A').clients[0];
+    expect(c.total_hours).toBe(6);
+    expect(c.status).toBe('PENDING');
+  });
+
+  test('latest row wins: DISPUTED then CONFIRMED → CONFIRMED; CONFIRMED then DISPUTED → DISPUTED', () => {
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'DISPUTED', 6, h(), { dispute_notes: 'missing 1h' }));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0]).toMatchObject({ status: 'DISPUTED', dispute_notes: 'missing 1h' });
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h()));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0].status).toBe('CONFIRMED');
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'DISPUTED', 6, h(), { dispute_notes: 'x' }));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0].status).toBe('DISPUTED');
+  });
+
+  test('rows for the other half-month in the same partition are ignored', () => {
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h(), { period_id: '2026-12B' }));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0].status).toBe('PENDING');
+  });
+
+  test('a client with no hours is never ready', () => {
+    expect(E().isClientReady('TEST-CLIENT-EMPTY', '2026-12A')).toBe(false);
+  });
+
+  test('pending list excludes disputed and confirmed', () => {
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'DISPUTED', 6, h(), { dispute_notes: 'n' }));
+    expect(E().getPendingConfirmations('2026-12A')).toEqual([
+      { person_code: 'DS1', name: 'Test Designer', clients: ['TEST-CLIENT-B'] },
+      { person_code: 'QC1', name: 'Test QC', clients: ['TEST-CLIENT'] }
+    ]);
+  });
+});
+
+describe('validateSubmission', () => {
+  const after = new Date(2026, 11, 16, 0, 0, 1);
+  const sub = (o) => Object.assign({ person_code: 'DS1', period_id: '2026-12A', client_code: 'TEST-CLIENT',
+    action: 'CONFIRMED', total_hours: 6, entries_hash: E().getDesignerTimesheet('DS1', '2026-12A').clients[0].entries_hash }, o || {});
+
+  test('valid confirm', () => {
+    expect(E().validateSubmission(sub(), after)).toMatchObject({ valid: true, errors: [] });
+  });
+  test('period not closed yet', () => {
+    expect(E().validateSubmission(sub(), new Date(2026, 11, 15, 23, 59)).errors[0]).toMatch(/not closed/);
+  });
+  test('stale page: total or hash differs → HOURS_CHANGED', () => {
+    expect(E().validateSubmission(sub({ total_hours: 5 }), after).errors.join()).toMatch(/HOURS_CHANGED/);
+    expect(E().validateSubmission(sub({ entries_hash: 'deadbeef' }), after).errors.join()).toMatch(/HOURS_CHANGED/);
+  });
+  test('dispute needs notes; bad action; no hours on that client', () => {
+    expect(E().validateSubmission(sub({ action: 'DISPUTED' }), after).errors.join()).toMatch(/dispute_notes/);
+    expect(E().validateSubmission(sub({ action: 'MAYBE' }), after).errors.join()).toMatch(/action/);
+    expect(E().validateSubmission(sub({ client_code: 'TEST-CLIENT-X' }), after).errors.join()).toMatch(/No hours/);
+  });
+  test('bad period format', () => {
+    expect(E().validateSubmission(sub({ period_id: '2026-12' }), after)).toMatchObject({ valid: false });
+  });
+});
+
+test('partitionOf maps a half-month period to its month', () => {
+  expect(E().partitionOf('2026-12B')).toBe('2026-12');
+});

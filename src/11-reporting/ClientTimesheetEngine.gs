@@ -230,6 +230,9 @@ var ClientTimesheetEngine = (function () {
   // Each element: { work_date, job_number, job_type, client_job_ref, designer_code, hours, notes }
   // work_date = earliest positive-hour date for that (job, designer) pair.
   // notes = unique non-empty notes joined with '; '.
+  // clientCode === null → ALL clients in one pass (TimesheetConfirmationEngine,
+  // 2026-12-09); each entry then also carries client_code. Per-client output
+  // is unchanged.
   function buildWorkLogEntries_(monthPartition, fromDate, toDate, year, clientCode, jobMap, productMap) {
     var rows = [];
     try {
@@ -240,6 +243,7 @@ var ClientTimesheetEngine = (function () {
     } catch (e) { return []; }
 
     var fromYMD = ymd_(fromDate), toYMD = ymd_(toDate);
+    var allClients = clientCode === null;
     var cc      = (clientCode || '').toUpperCase().trim();
 
     // Accumulator keyed by "job_number\x00designer_code"
@@ -258,12 +262,13 @@ var ClientTimesheetEngine = (function () {
       if (!jn || isNaN(hrs) || hrs === 0) continue;
       var job = jobMap[jn];
       if (!job) continue;
-      if (String(job.client_code || '').toUpperCase().trim() !== cc) continue;
+      var jobCc = String(job.client_code || '').toUpperCase().trim();
+      if (!allClients && jobCc !== cc) continue;
 
       var ac  = String(row.actor_code || '').trim().toUpperCase();
       var key = jn + '\x00' + ac;
       if (!agg[key]) {
-        agg[key] = { job: job, job_number: jn, designer_code: ac, minDate: d, hours: 0, notes: {} };
+        agg[key] = { job: job, job_number: jn, designer_code: ac, client_code: jobCc, minDate: d, hours: 0, notes: {} };
       } else if (hrs > 0 && d < agg[key].minDate) {
         agg[key].minDate = d;
       }
@@ -279,7 +284,7 @@ var ClientTimesheetEngine = (function () {
       var a   = agg[keys[k]];
       var net = Math.round(a.hours * 100) / 100;
       if (net <= 0) continue;
-      entries.push({
+      var entry = {
         work_date:      a.minDate,
         job_number:     a.job_number,
         job_type:       resolveProductName_(String(a.job.product_code || ''), productMap || {}) ||
@@ -289,7 +294,9 @@ var ClientTimesheetEngine = (function () {
         designer_code:  a.designer_code,
         hours:          net,
         notes:          Object.keys(a.notes).join('; ')
-      });
+      };
+      if (allClients) entry.client_code = a.client_code;
+      entries.push(entry);
     }
     return entries;
   }
@@ -302,6 +309,14 @@ var ClientTimesheetEngine = (function () {
     var jobMap     = loadJobMap_();
     var productMap = loadProductMap_();
     return buildWorkLogEntries_(period.monthPartition, period.fromDate, period.toDate, period.year, cc, jobMap, productMap);
+  }
+
+  // Same aggregation for every client in one read of each table; each entry
+  // carries client_code. Used by TimesheetConfirmationEngine (2026-12-09).
+  function getAllEntries_(periodId) {
+    var period = parsePeriod_(periodId);
+    return buildWorkLogEntries_(period.monthPartition, period.fromDate, period.toDate, period.year,
+                                null, loadJobMap_(), loadProductMap_());
   }
 
   // ── Per-client pre-billing gate isolation ───────────────────
@@ -769,6 +784,9 @@ var ClientTimesheetEngine = (function () {
     generate:           generate,
     generateForClient:  generateForClient_,
     getEntries:         getEntries_,
+    getAllEntries:      getAllEntries_,
+    // Exposed 2026-12-09 for TimesheetConfirmationEngine (same precedent as below).
+    parsePeriod_:       parsePeriod_,
 
     // Exposed 2026-07-28 (Phase B1, payroll automation, Item 4) — same
     // precedent as PayrollEngine.gs's buildStaffCache_ exposure — so
