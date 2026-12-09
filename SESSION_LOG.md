@@ -22,6 +22,10 @@
   - JobStartHandler has no ownership check: any designer, QC user or guest can start any job. Fix needs approval (RBAC).
   - TestRunner `SUITE_PERIOD_ID` is fixed at '2026-04'.
 - **New Version redeploy REQUIRED** (Portal.gs, PortalData.gs and PortalView.html changed).
+- **2026-12-09 queue cleanup for FAILED rows (in PROD):**
+  - All 141 FAILED rows are June–July test-harness leftovers, every one marked by `clearStalePendingItems_`. That helper fails ALL pending items, so rows are matched on the error message AND a test identifier.
+  - 5 are test allocations on the real SBS job 2606-7020-A. They're flagged and included.
+  - Raj to run `runProcessingQueueCleanupFailed()` then `_LIVE()`. The dead-letter run is still 43.
 - **2026-12-09 PBG offboarding (in PROD):**
   - Added `StaffOnboarding.endStaff` and `StaffOnboarding.deactivateStaff`, plus the one-off `PbgOffboarding.gs`.
   - Step 1 (Raj to run): PRS moves to DBS from 2026-11-01, and PBG's row ends 2026-10-31. PBG stays active=TRUE because October payroll hasn't run, and payroll skips inactive staff.
