@@ -177,6 +177,11 @@ var RBAC = (function () {
     BONUS_COMMIT:        'BONUS_COMMIT',        // Write PAYROLL_BONUS_SUPERVISOR rows — CEO/SYSTEM only
     APPROVE_ALL_PAYROLL: 'APPROVE_ALL_PAYROLL', // Final payroll sign-off (PAYROLL_PROCESSED) — CEO/SYSTEM only
     TIMESHEET_GENERATE:  'TIMESHEET_GENERATE',  // Generate client/payroll timesheets
+    // Priority 1 (2026-12-09, CTO-approved): confirm/dispute work-log hours
+    // per semi-monthly period + client before the client timesheet is sent.
+    // Scope is per-action (ACTION_SCOPES below), NOT ROLE_SCOPES: own hours
+    // only, except CEO/HR_ACCOUNTING who may act on behalf of anyone.
+    TIMESHEET_CONFIRM:   'TIMESHEET_CONFIRM',
     REPORT_GENERATE:     'REPORT_GENERATE',     // Generate payroll/operational reports
     // ── Queue ────────────────────────────────────────────────
     QUEUE_MODIFY:       'QUEUE_MODIFY',    // Update STG_PROCESSING_QUEUE entries
@@ -221,6 +226,14 @@ var RBAC = (function () {
   };
 
   // Which scope each canonical role gets
+  // Per-action scope overrides — used where an action's scope must NOT
+  // follow ROLE_SCOPES (e.g. PM is ALL and TEAM_LEAD is TEAM there, but may
+  // only confirm their OWN timesheet). Roles absent from an action's map get
+  // its `_default`. Read via getActionScope(actor, action).
+  var ACTION_SCOPES = {
+    TIMESHEET_CONFIRM: { _default: 'SELF', CEO: 'ALL', HR_ACCOUNTING: 'ALL' }
+  };
+
   var ROLE_SCOPES = {
     DESIGNER:      SCOPES.SELF,
     TEAM_LEAD:     SCOPES.TEAM,
@@ -288,6 +301,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
+      TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -328,6 +342,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
+      TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -376,6 +391,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
+      TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -416,6 +432,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
+      TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    false,  // PM cannot change system config
@@ -456,6 +473,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        true,   // enforceFinancialAccess() also required
       APPROVE_ALL_PAYROLL: true,   // enforceFinancialAccess() also required
       TIMESHEET_GENERATE:  true,
+      TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -496,6 +514,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  true,   // matches BILLING_RUN's scope — corrected 2026-08-06, explicit business decision
+      TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -542,6 +561,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        true,
       APPROVE_ALL_PAYROLL: true,
       TIMESHEET_GENERATE:  true,
+      TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: no automation confirms hours — deliberate break from "SYSTEM: true for all"
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -581,6 +601,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
+      TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -625,6 +646,7 @@ var RBAC = (function () {
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  true,
+      TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -1155,6 +1177,20 @@ var RBAC = (function () {
    *     // ... rest of handler
    *   }
    */
+  /**
+   * Scope for one action — ACTION_SCOPES override if the action has one,
+   * else the role's general scope. Aliases resolved (QC_REVIEWER → QC).
+   * @param {Object} actor   resolver-produced actor
+   * @param {string} action  RBAC.ACTIONS value
+   * @returns {string}  a SCOPES value
+   */
+  function getActionScope(actor, action) {
+    var role = resolveRole_(actor && actor.role);
+    var map  = ACTION_SCOPES[resolveAction_(action)];
+    if (map) return map[role] || map._default;
+    return ROLE_SCOPES[role] || SCOPES.SELF;
+  }
+
   function enforcePermission(actor, action) {
     // Validate actor structure and _rbacResolved flag first.
     // assertActorExists_ emits a denied log and throws if invalid.
@@ -1425,6 +1461,7 @@ var RBAC = (function () {
     resolveActor:       resolveActor,       // email → full actor object
     getUserRole:        getUserRole,        // email → role string
     getScopeForRole:    getScopeForRole,
+    getActionScope:     getActionScope,     // (actor, action) → scope; per-action override (TIMESHEET_CONFIRM)
     buildTeamCodes:     buildTeamCodes,     // TL/PM person_code → { personCode: true, ... }
     assertActorExists:  assertActorExists,  // validates actor was resolver-produced
 

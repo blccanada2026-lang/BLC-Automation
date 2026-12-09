@@ -444,11 +444,13 @@ var SCHEMAS = {
   // lines the person saw, so a confirmation stops counting if hours move
   // between jobs even when the total is unchanged. actor_role per Rule S4;
   // created_by is separate from person_code so CEO/HR can act on behalf of
-  // a leaver who can no longer log in.
+  // a leaver who can no longer log in (confirmed_on_behalf = TRUE).
+  // action: CONFIRMED | DISPUTED (per person), or SENT_TO_CLIENT (client-
+  // level lock row: person_code blank, written by CEO/HR "Mark as Sent").
   'FACT_TIMESHEET_CONFIRMATIONS': [
     'event_id', 'period_id', 'person_code', 'client_code', 'action',
     'total_hours', 'entries_hash', 'dispute_notes',
-    'created_at', 'created_by', 'actor_role', 'idempotency_key'
+    'created_at', 'created_by', 'actor_role', 'confirmed_on_behalf', 'idempotency_key'
   ],
 
   'FACT_PERFORMANCE_RATINGS': [

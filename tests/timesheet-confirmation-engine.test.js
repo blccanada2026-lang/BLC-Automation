@@ -186,3 +186,57 @@ test('partitionOf maps a half-month period to its month', () => {
 test('entries_hash is always a v1:-prefixed string (never coerced to a number by Sheets)', () => {
   for (let i = 0; i < 300; i++) expect(E().hashLines([{ job_number: 'BLC-' + i, hours: i / 4 }])).toMatch(/^v1:[0-9a-f]{8}$/);
 });
+
+describe('client lock (Mark as Sent) + on-behalf', () => {
+  const after = new Date(2026, 11, 16, 1);
+  const sent = (client, extra) => Object.assign({ event_id: 'S' + Math.random(), period_id: '2026-12A', person_code: '',
+    client_code: client, action: 'SENT_TO_CLIENT', total_hours: 7.5, created_by: 'THR', created_at: '2026-12-17T10:00:00Z' }, extra || {});
+
+  test('LOCKED overrides READY / IN_PROGRESS; lock row is never treated as a person confirmation', () => {
+    store[CONF + '|2026-12'].push(sent('TEST-CLIENT'));
+    const st = E().getConfirmationStatus('2026-12A');
+    const c = st.clients.find(x => x.client_code === 'TEST-CLIENT');
+    expect(c).toMatchObject({ state: 'LOCKED', locked: true, ready: false, sent_by: 'THR', confirmed_count: 0, total_count: 2 });
+    expect(st.persons.map(p => p.person_code)).toEqual(['DS1', 'QC1']);       // no '' person from the lock row
+    expect(st.summary).toMatchObject({ locked_clients: 1, ready_clients: 0 });
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0]).toMatchObject({ locked: true, status: 'PENDING' });
+  });
+
+  test('late confirmation after lock is still recorded and shown; locked client leaves the ready list', () => {
+    store[CONF + '|2026-12'].push(sent('TEST-CLIENT-B'));
+    const h = E().getDesignerTimesheet('DS1', '2026-12A').clients[1].entries_hash;
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT-B', 'CONFIRMED', 4, h));
+    const c = E().getConfirmationStatus('2026-12A').clients.find(x => x.client_code === 'TEST-CLIENT-B');
+    expect(c).toMatchObject({ state: 'LOCKED', ready: true, confirmed_count: 1 });
+    expect(E().getAllReadyClients('2026-12A')).toEqual([]);
+    expect(E().isClientReady('TEST-CLIENT-B', '2026-12A')).toBe(true);
+  });
+
+  test('on-behalf flag and actor come through (Sheets may return TRUE as a boolean or string)', () => {
+    const h = E().getDesignerTimesheet('DS1', '2026-12A').clients[0].entries_hash;
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h, { created_by: 'THR', confirmed_on_behalf: true }));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0]).toMatchObject({ status: 'CONFIRMED', on_behalf: true, acted_by: 'THR' });
+    store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'CONFIRMED', 6, h, { created_by: 'DS1', confirmed_on_behalf: 'FALSE' }));
+    expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0].on_behalf).toBe(false);
+  });
+
+  test('validateMarkSent: allowed before everyone confirms; reports ready/locked; refuses open period or no hours', () => {
+    expect(E().validateMarkSent('2026-12A', 'TEST-CLIENT', after)).toMatchObject({ valid: true, ready: false, already_locked: false, total_hours: 7.5 });
+    expect(E().validateMarkSent('2026-12A', 'TEST-CLIENT', new Date(2026, 11, 10)).errors.join()).toMatch(/not closed/);
+    expect(E().validateMarkSent('2026-12A', 'TEST-CLIENT-X', after).errors.join()).toMatch(/No hours/);
+    store[CONF + '|2026-12'].push(sent('TEST-CLIENT'));
+    expect(E().validateMarkSent('2026-12A', 'TEST-CLIENT', after).already_locked).toBe(true);
+  });
+
+  test('validateSubmission never accepts SENT_TO_CLIENT as a person action', () => {
+    const s = { person_code: 'DS1', period_id: '2026-12A', client_code: 'TEST-CLIENT', action: 'SENT_TO_CLIENT', total_hours: 6,
+                entries_hash: E().getDesignerTimesheet('DS1', '2026-12A').clients[0].entries_hash };
+    expect(E().validateSubmission(s, after).errors.join()).toMatch(/action must be/);
+  });
+});
+
+test('getDefaultPeriod = most recent closed half-month', () => {
+  expect(E().getDefaultPeriod(new Date(2027, 0, 3))).toBe('2026-12B');
+  expect(E().getDefaultPeriod(new Date(2026, 11, 15))).toBe('2026-11B');
+  expect(E().getDefaultPeriod(new Date(2026, 11, 16))).toBe('2026-12A');
+});

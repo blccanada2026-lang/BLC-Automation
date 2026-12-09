@@ -22,6 +22,9 @@
 //     match today's lines; otherwise PENDING with changed_since_confirmed
 //   - DISPUTED stays DISPUTED until the person acts again
 //   - a client is ready only if it has ≥1 person and ALL are CONFIRMED
+//   - client state: LOCKED (CEO/HR marked it sent — a SENT_TO_CLIENT row)
+//     > READY > IN_PROGRESS ("X of Y"). Confirmations after the lock are
+//     still accepted and shown; they just no longer hold anything up.
 //
 // Partition: FACT_TIMESHEET_CONFIRMATIONS|<month of the confirmed period>.
 // ============================================================
@@ -30,8 +33,9 @@ var TimesheetConfirmationEngine = (function () {
 
   var MODULE  = 'TimesheetConfirmationEngine';
   var TABLE   = 'FACT_TIMESHEET_CONFIRMATIONS';
-  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED' };
+  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED', SENT_TO_CLIENT: 'SENT_TO_CLIENT' };
   var STATUS  = { PENDING: 'PENDING', CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED' };
+  var CLIENT_STATE = { LOCKED: 'LOCKED', READY: 'READY', IN_PROGRESS: 'IN_PROGRESS' };
   var PERIOD_RE = /^\d{4}-\d{2}[AB]$/;
 
   // ── helpers ──────────────────────────────────────────────
@@ -74,6 +78,21 @@ var TimesheetConfirmationEngine = (function () {
     // again) and versions the algorithm.
     return 'v1:' + ('0000000' + (h >>> 0).toString(16)).slice(-8);
   }
+
+  /**
+   * Most recent CLOSED half-month: on the 1st–15th that is the previous
+   * month's B half; from the 16th it is this month's A half.
+   */
+  function getDefaultPeriod(now) {
+    var d = now || new Date();
+    var y = d.getFullYear(), m = d.getMonth() + 1, half = 'A';
+    if (d.getDate() <= 15) { m -= 1; half = 'B'; if (m === 0) { m = 12; y -= 1; } }
+    return y + '-' + (m < 10 ? '0' : '') + m + half;
+  }
+
+  function truthy_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+  function isoOf_(v) { return v instanceof Date ? v.toISOString() : String(v || ''); }
 
   /** True once the period's last day has fully passed (confirmation window open). */
   function isPeriodClosed(periodId, now) {
@@ -118,40 +137,51 @@ var TimesheetConfirmationEngine = (function () {
     return idx;
   }
 
-  // Latest confirmation row per "PERSON\x00CLIENT" for this exact period_id.
-  function readLatest_(periodId) {
+  // For this exact period_id: latest person row per "PERSON\x00CLIENT", and
+  // the FIRST SENT_TO_CLIENT row per CLIENT (the lock; later ones are no-ops).
+  function readRows_(periodId) {
     var rows;
     try {
       rows = DAL.readAll(Config.TABLES[TABLE] || TABLE, { callerModule: MODULE, periodId: partitionOf(periodId) }) || [];
     } catch (e) {
-      if (e && e.code === 'SHEET_NOT_FOUND') return {};   // no confirmations yet this month
+      if (e && e.code === 'SHEET_NOT_FOUND') return { latest: {}, sent: {} };   // nothing yet this month
       throw e;
     }
-    var latest = {};
+    var latest = {}, sent = {};
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (String(r.period_id || '').trim() !== periodId) continue;
-      var key = String(r.person_code || '').trim().toUpperCase() + '\x00' +
-                String(r.client_code || '').trim().toUpperCase();
-      latest[key] = r;
+      var cc = String(r.client_code || '').trim().toUpperCase();
+      if (String(r.action || '').trim() === ACTIONS.SENT_TO_CLIENT) {
+        if (!sent[cc]) sent[cc] = r;
+        continue;
+      }
+      latest[String(r.person_code || '').trim().toUpperCase() + '\x00' + cc] = r;
     }
-    return latest;
+    return { latest: latest, sent: sent };
+  }
+
+  function lockOf_(sentRow) {
+    if (!sentRow) return { locked: false, sent_at: '', sent_by: '' };
+    return { locked: true, sent_at: isoOf_(sentRow.created_at), sent_by: String(sentRow.created_by || '') };
   }
 
   function statusOf_(current, conf) {
-    if (!conf) return { status: STATUS.PENDING, changed_since_confirmed: false, dispute_notes: '', acted_at: '' };
+    if (!conf) return { status: STATUS.PENDING, changed_since_confirmed: false, dispute_notes: '',
+                        acted_at: '', acted_by: '', on_behalf: false };
     var matches = String(conf.entries_hash || '') === current.hash &&
                   round2_(conf.total_hours) === current.total;
     var action  = String(conf.action || '').trim();
-    var actedAt = conf.created_at instanceof Date ? conf.created_at.toISOString() : String(conf.created_at || '');
+    var base = { acted_at: isoOf_(conf.created_at), acted_by: String(conf.created_by || ''),
+                 on_behalf: truthy_(conf.confirmed_on_behalf) };
     if (action === ACTIONS.DISPUTED) {
-      return { status: STATUS.DISPUTED, changed_since_confirmed: !matches,
-               dispute_notes: String(conf.dispute_notes || ''), acted_at: actedAt };
+      return Object.assign({ status: STATUS.DISPUTED, changed_since_confirmed: !matches,
+                             dispute_notes: String(conf.dispute_notes || '') }, base);
     }
     if (action === ACTIONS.CONFIRMED && matches) {
-      return { status: STATUS.CONFIRMED, changed_since_confirmed: false, dispute_notes: '', acted_at: actedAt };
+      return Object.assign({ status: STATUS.CONFIRMED, changed_since_confirmed: false, dispute_notes: '' }, base);
     }
-    return { status: STATUS.PENDING, changed_since_confirmed: true, dispute_notes: '', acted_at: actedAt };
+    return Object.assign({ status: STATUS.PENDING, changed_since_confirmed: true, dispute_notes: '' }, base);
   }
 
   // ── public API ───────────────────────────────────────────
@@ -166,18 +196,21 @@ var TimesheetConfirmationEngine = (function () {
     periodId = requirePeriod_(periodId);
     var pc      = String(personCode || '').trim().toUpperCase();
     var mine    = buildIndex_(periodId)[pc] || {};
-    var latest  = readLatest_(periodId);
+    var rr      = readRows_(periodId);
+    var latest  = rr.latest;
     var clients = ClientTimesheetEngine.loadClientMap_();
     var out = { period_id: periodId, person_code: pc, period_closed: isPeriodClosed(periodId),
                 total_hours: 0, clients: [] };
     Object.keys(mine).sort().forEach(function (cc) {
       var b = mine[cc];
       var st = statusOf_(b, latest[pc + '\x00' + cc]);
+      var lk = lockOf_(rr.sent[cc]);
       out.clients.push({
         client_code: cc, client_name: (clients[cc] && clients[cc].client_name) || cc,
         total_hours: b.total, entries_hash: b.hash, lines: b.lines,
         status: st.status, changed_since_confirmed: st.changed_since_confirmed,
-        dispute_notes: st.dispute_notes, acted_at: st.acted_at
+        dispute_notes: st.dispute_notes, acted_at: st.acted_at, acted_by: st.acted_by,
+        on_behalf: st.on_behalf, locked: lk.locked, sent_at: lk.sent_at
       });
       out.total_hours += b.total;
     });
@@ -194,11 +227,12 @@ var TimesheetConfirmationEngine = (function () {
   function getConfirmationStatus(periodId) {
     periodId = requirePeriod_(periodId);
     var idx     = buildIndex_(periodId);
-    var latest  = readLatest_(periodId);
+    var rr      = readRows_(periodId);
+    var latest  = rr.latest;
     var names   = ClientTimesheetEngine.loadStaffMap_();
     var clients = ClientTimesheetEngine.loadClientMap_();
     var byClient = {}, persons = [];
-    var summary = { people: 0, confirmed: 0, pending: 0, disputed: 0, clients: 0, ready_clients: 0 };
+    var summary = { people: 0, confirmed: 0, pending: 0, disputed: 0, clients: 0, ready_clients: 0, locked_clients: 0 };
 
     Object.keys(idx).sort().forEach(function (pc) {
       var worst = STATUS.CONFIRMED, pClients = [];
@@ -208,7 +242,8 @@ var TimesheetConfirmationEngine = (function () {
         if (!byClient[cc]) byClient[cc] = [];
         byClient[cc].push({ person_code: pc, name: names[pc] || pc, total_hours: b.total,
                             status: st.status, changed_since_confirmed: st.changed_since_confirmed,
-                            dispute_notes: st.dispute_notes, acted_at: st.acted_at });
+                            dispute_notes: st.dispute_notes, acted_at: st.acted_at,
+                            acted_by: st.acted_by, on_behalf: st.on_behalf });
         pClients.push({ client_code: cc, status: st.status });
         if (st.status === STATUS.DISPUTED) worst = STATUS.DISPUTED;
         else if (st.status === STATUS.PENDING && worst !== STATUS.DISPUTED) worst = STATUS.PENDING;
@@ -222,10 +257,15 @@ var TimesheetConfirmationEngine = (function () {
       var ds = byClient[cc];
       var confirmed = ds.filter(function (d) { return d.status === STATUS.CONFIRMED; }).length;
       var ready = ds.length > 0 && confirmed === ds.length;
+      var lk    = lockOf_(rr.sent[cc]);
+      var total = round2_(ds.reduce(function (s, d) { return s + d.total_hours; }, 0));
       summary.clients++;
-      if (ready) summary.ready_clients++;
+      if (lk.locked) summary.locked_clients++;
+      else if (ready) summary.ready_clients++;
       return { client_code: cc, client_name: (clients[cc] && clients[cc].client_name) || cc,
-               designers: ds, confirmed_count: confirmed, total_count: ds.length, ready: ready };
+               designers: ds, confirmed_count: confirmed, total_count: ds.length, total_hours: total,
+               ready: ready, locked: lk.locked, sent_at: lk.sent_at, sent_by: lk.sent_by,
+               state: lk.locked ? CLIENT_STATE.LOCKED : ready ? CLIENT_STATE.READY : CLIENT_STATE.IN_PROGRESS };
     });
 
     return { period_id: periodId, period_closed: isPeriodClosed(periodId),
@@ -239,10 +279,10 @@ var TimesheetConfirmationEngine = (function () {
     return !!(c && c.ready);
   }
 
-  /** client_codes where every person has CONFIRMED. */
+  /** client_codes where every person has CONFIRMED and that are not yet marked sent (LOCKED). */
   function getAllReadyClients(periodId) {
     return getConfirmationStatus(periodId).clients
-      .filter(function (c) { return c.ready; })
+      .filter(function (c) { return c.state === CLIENT_STATE.READY; })
       .map(function (c) { return c.client_code; });
   }
 
@@ -308,12 +348,40 @@ var TimesheetConfirmationEngine = (function () {
   function getLatestConfirmation(personCode, periodId, clientCode) {
     periodId = requirePeriod_(periodId);
     var key = String(personCode || '').trim().toUpperCase() + '\x00' + String(clientCode || '').trim().toUpperCase();
-    return readLatest_(periodId)[key] || null;
+    return readRows_(periodId).latest[key] || null;
+  }
+
+  /** The client's SENT_TO_CLIENT (lock) row for the period, or null. */
+  function getClientLock(clientCode, periodId) {
+    periodId = requirePeriod_(periodId);
+    return readRows_(periodId).sent[String(clientCode || '').trim().toUpperCase()] || null;
+  }
+
+  /**
+   * Checks a "Mark as Sent" request. HR may send before everyone confirms
+   * (CTO 2026-12-09) — so readiness is reported, not required.
+   * @returns {{ valid, errors, total_hours, ready, already_locked }}
+   */
+  function validateMarkSent(periodId, clientCode, now) {
+    var errors = [];
+    var p  = String(periodId || '').trim();
+    var cc = String(clientCode || '').trim().toUpperCase();
+    if (!PERIOD_RE.test(p)) return { valid: false, errors: ['period_id must be YYYY-MMA or YYYY-MMB'] };
+    if (!cc) errors.push('client_code is required');
+    if (!isPeriodClosed(p, now)) errors.push('Period ' + p + ' has not closed yet');
+    var c = getConfirmationStatus(p).clients.filter(function (x) { return x.client_code === cc; })[0];
+    if (cc && !c) errors.push('No hours for ' + cc + ' in ' + p);
+    return { valid: errors.length === 0, errors: errors,
+             total_hours: c ? c.total_hours : 0, ready: !!(c && c.ready), already_locked: !!(c && c.locked) };
   }
 
   return {
     ACTIONS:                 ACTIONS,
     STATUS:                  STATUS,
+    CLIENT_STATE:            CLIENT_STATE,
+    getDefaultPeriod:        getDefaultPeriod,
+    getClientLock:           getClientLock,
+    validateMarkSent:        validateMarkSent,
     partitionOf:             partitionOf,
     hashLines:               hashLines,
     isPeriodClosed:          isPeriodClosed,

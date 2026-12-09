@@ -50,7 +50,7 @@ const row = () => ({ event_id: 'E1', period_id: '2026-12B', person_code: 'DS1', 
 test('Config + SCHEMAS + FACT_TABLE_NAMES carry the new table', () => {
   expect(Config.TABLES[T]).toBe(T);
   expect(SCHEMAS[T]).toEqual(['event_id', 'period_id', 'person_code', 'client_code', 'action',
-    'total_hours', 'entries_hash', 'dispute_notes', 'created_at', 'created_by', 'actor_role', 'idempotency_key']);
+    'total_hours', 'entries_hash', 'dispute_notes', 'created_at', 'created_by', 'actor_role', 'confirmed_on_behalf', 'idempotency_key']);
   expect(FACT_TABLE_NAMES).toContain(T);
 });
 

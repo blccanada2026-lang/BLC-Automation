@@ -313,7 +313,10 @@ var Config = (function () {
     JOB_RESUME:    'JOB_RESUME',
     CLIENT_RETURN:    'CLIENT_RETURN',
     SOP_CHECKLIST:    'SOP_CHECKLIST',
-    CLIENT_FEEDBACK:  'CLIENT_FEEDBACK'
+    CLIENT_FEEDBACK:  'CLIENT_FEEDBACK',
+    // Priority 1 timesheet confirmation (2026-12-09) — TimesheetConfirmationHandler
+    TIMESHEET_CONFIRM:     'TIMESHEET_CONFIRM',      // designer (or CEO/HR on behalf) confirms/disputes hours
+    TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT'   // CEO/HR marks a client+period sent → LOCKED
   };
 
   // ──────────────────────────────────────────────────────────
