@@ -436,6 +436,21 @@ var SCHEMAS = {
     'last_audit_id', 'checked_by', 'checked_at', 'updated_at'
   ],
 
+  // FACT_TIMESHEET_CONFIRMATIONS — Priority 1 (2026-12-09). Append-only,
+  // partitioned by the month of the CONFIRMED period (period_id '2026-12B'
+  // lives in tab '|2026-12' even when written in January). One row per
+  // confirm/dispute action; latest row per (person_code, period_id,
+  // client_code) wins. entries_hash fingerprints the exact (job, hours)
+  // lines the person saw, so a confirmation stops counting if hours move
+  // between jobs even when the total is unchanged. actor_role per Rule S4;
+  // created_by is separate from person_code so CEO/HR can act on behalf of
+  // a leaver who can no longer log in.
+  'FACT_TIMESHEET_CONFIRMATIONS': [
+    'event_id', 'period_id', 'person_code', 'client_code', 'action',
+    'total_hours', 'entries_hash', 'dispute_notes',
+    'created_at', 'created_by', 'actor_role', 'idempotency_key'
+  ],
+
   'FACT_PERFORMANCE_RATINGS': [
     'rating_id', 'period_id',
     'ratee_code', 'rater_code', 'rater_role',
@@ -565,7 +580,9 @@ var FACT_TABLE_NAMES = [
   // QMS Layer 2+3 (added QMS-3A)
   'FACT_QC_REVIEW_SESSIONS',
   'FACT_QC_REVIEW_CHECKLISTS',
-  'FACT_QC_FINDINGS'
+  'FACT_QC_FINDINGS',
+  // Priority 1 billing reconciliation (2026-12-09)
+  'FACT_TIMESHEET_CONFIRMATIONS'
 ];
 
 // ── Non-partitioned FACT tables — plain static tabs (no period suffix) ────

@@ -131,6 +131,7 @@ var DAL = (function () {
     'FACT_QC_REVIEW_SESSIONS':  ['QcReviewDAL'],
     'FACT_QC_REVIEW_CHECKLISTS': ['QcReviewDAL'],
     'FACT_QC_FINDINGS':          ['QcReviewDAL', 'QCHandler'],
+    'FACT_TIMESHEET_CONFIRMATIONS': ['TimesheetConfirmationHandler'],   // Priority 1 (2026-12-09)
 
     // ── View tables (rebuilt projections) ───────────────────
     'VW_JOB_CURRENT_STATE':  ['EventReplayEngine', 'JobCreateHandler', 'JobAssignHandler', 'JobStartHandler',
@@ -174,7 +175,10 @@ var DAL = (function () {
     'FACT_BILLING_LEDGER':  true,
     'FACT_PAYROLL_LEDGER':  true,
     'FACT_SOP_AUDITS':      true,
-    'FACT_QC_FINDINGS':     true
+    'FACT_QC_FINDINGS':     true,
+    // Partition = month of the CONFIRMED period ('2026-12B' → '2026-12'),
+    // not the month the row is written — always pass periodId explicitly.
+    'FACT_TIMESHEET_CONFIRMATIONS': true
   };
 
   // FACT tables are the same set as partitioned tables here.
