@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-07 → 12-09 Session (sprint/dec-07 → PROD)
+
+- **Merged to main and deployed to PROD** (`sprint/dec-07`, 24 commits). Raj confirmed "DEV tests pass" on 2026-12-09.
+  - Security B1: `submitRating` authorization guard. Allowed when the ratee is on the rater's list, or the CEO rates someone whose pm_code is the CEO (as `RAJ` or the roster `CEO` row).
+  - Security B3: QC sees active jobs on their mapped accounts plus their own jobs. Security B4: staffNameMap is scoped.
+  - Bulk-onboard welcome email, capped at 50. Leader dashboard: TL-grouped Team Hours for CEO and PM.
+  - DAL `rowToObject_` converts Date `period_id` to `YYYY-MM` on read (+12h shift). Integrity Check 6 now flags only bad text.
+  - `ProcessingQueueCleanup.gs`: dry run `runProcessingQueueCleanup()` and live run `_LIVE()`. 43 DEAD_LETTER test entries (not 45). **Not run in PROD yet.**
+  - Testing-policy cleanup.
+  - V3 test fixes: JobAssign read the 2026-06 partition; three tests predated June product changes. New runners `runV3Suite<N>()` and `runV3HandlerTests(from, to)`.
+- **Changes Sarty can't rate DBG or AR001.** Their pm_code is now CEO, so they're off Sarty's rating list. Raj to confirm this is intended.
+- **Open, need Raj:**
+  - Confirm that matching on the payload, not the submitter, is right before the queue cleanup `_LIVE` run.
+  - 59 FAILED test rows were left untouched.
+  - JobStartHandler has no ownership check: any designer, QC user or guest can start any job. Fix needs approval (RBAC).
+  - TestRunner `SUITE_PERIOD_ID` is fixed at '2026-04'.
+- **New Version redeploy REQUIRED** (Portal.gs, PortalData.gs and PortalView.html changed).
+
+---
+
 ## 2026-12-02 Session (P0: idempotency store full, PQ-2)
 
 - **Restart after the Oct 20 session.** PROD health: the integrity digest runs daily; the queue processor is alive.
