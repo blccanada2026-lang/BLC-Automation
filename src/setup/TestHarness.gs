@@ -407,13 +407,14 @@ function v3HandlerSuites_() {
     { name: '11 — WorkLogCorrectionHandler', fn: runWorkLogCorrectionTests },
     { name: '12 — QC Findings Picker',   fn: runQCFindingsPickerTests },
     { name: '13 — SopUploadEngine',      fn: runSopUploadEngineTests },
-    { name: '14 — TimesheetConfirmation', fn: runTimesheetConfirmationTests }   // closed-period block needs the 16th+
+    { name: '14 — TimesheetConfirmation', fn: runTimesheetConfirmationTests },  // closed-period block needs the 16th+
+    { name: '15 — Payroll P2 (supplemental/gate/lock)', fn: runPayrollP2Tests }
   ];
 }
 
 /**
  * Runs V3 handler suites startFrom..endAt (1-based, inclusive). With no
- * arguments runs all 14 — that exceeds the 6-minute limit on this account,
+ * arguments runs all 15 — that exceeds the 6-minute limit on this account,
  * so from the editor use the runV3Suite<N>() wrappers below instead.
  * @param {number=} startFrom  first suite number (default 1)
  * @param {number=} endAt      last suite number (default 14)
@@ -442,6 +443,7 @@ function runV3Suite10() { runV3HandlerTests(10, 10); }
 function runV3Suite12() { runV3HandlerTests(12, 12); }
 function runV3Suite13() { runV3HandlerTests(13, 13); }
 function runV3Suite14() { runV3HandlerTests(14, 14); }
+function runV3Suite15() { runV3HandlerTests(15, 15); }
 
 // ── Test artifact cleanup ──────────────────────────────────────
 //

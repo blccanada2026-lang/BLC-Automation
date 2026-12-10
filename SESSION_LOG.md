@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-12-10 Session — Priority 2 payroll automation (branch `feat/payroll-automation`, DEV only, NOT on main/PROD)
+
+- Steps 1–7: `FACT_SUPPLEMENTAL_HOURS` + submit/approval handlers + `SupplementalHoursEngine`, TL Submit Supplemental Hours form, CEO/HR approvals panel.
+- Steps 8–11 (7956c91): `PAYROLL_SUPPLEMENTAL` ledger row per person per run (hours × pay_design INR, no FX; re-run pays only newly approved entries); pre-payroll timesheet gate (blocked unless forceRun, logged); HR gets PAYROLL_RUN + APPROVE_ALL_PAYROLL (BONUS_COMMIT, PAYROLL_PERIOD_UNLOCK stay CEO-only; CEO cc'd when HR runs); approveAllPayroll locks the month once all processed; CEO-only unlock (`PayrollLockPortal.gs`). New perm `canRunCeoFinancial` hides CEO-only buttons from HR.
+- Step 12: DEV suite `src/setup/PayrollP2Test.gs` = V3 suite 15 (`runV3Suite15()`). Full run/approve/lock/unlock is a MANUAL DEV walkthrough (automated version would email paystubs + lock the month).
+- Step 13: no new triggers.
+- Decisions to confirm with Raj: HR may forceRun; lock only when all calculated are processed; supplemental top-up after PROCESSED re-processed without re-confirm; T10→T11 call PayrollEngine→TimesheetConfirmationEngine.
+- **New Version redeploy REQUIRED** at release (Portal.gs, PortalData.gs, PortalView.html, new portal file).
+
 ## 2026-12-07 → 12-09 Session (sprint/dec-07 → PROD)
 
 - **Merged to main and deployed to PROD** (`sprint/dec-07`, 24 commits). Raj confirmed "DEV tests pass" on 2026-12-09.
