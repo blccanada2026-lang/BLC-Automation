@@ -148,9 +148,18 @@ describe('status rules', () => {
   test('pending list excludes disputed and confirmed', () => {
     store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'DISPUTED', 6, h(), { dispute_notes: 'n' }));
     expect(E().getPendingConfirmations('2026-12A')).toEqual([
-      { person_code: 'DS1', name: 'Test Designer', clients: ['TEST-CLIENT-B'] },
-      { person_code: 'QC1', name: 'Test QC', clients: ['TEST-CLIENT'] }
+      { person_code: 'DS1', name: 'Test Designer', clients: ['TEST-CLIENT-B'], pending_hours: 4, reminders_sent: [], last_reminder_at: '' },
+      { person_code: 'QC1', name: 'Test QC', clients: ['TEST-CLIENT'], pending_hours: 1.5, reminders_sent: [], last_reminder_at: '' }
     ]);
+    // a locked client no longer counts as pending; reminder rows are tracked, not treated as confirmations
+    store[CONF + '|2026-12'].push({ period_id: '2026-12A', person_code: '', client_code: 'TEST-CLIENT', action: 'SENT_TO_CLIENT' },
+                                  { period_id: '2026-12A', person_code: 'DS1', client_code: '', action: 'REMINDER_SENT',
+                                    dispute_notes: 'DAY3', created_at: '2026-12-18T07:00:00Z' });
+    expect(E().getPendingConfirmations('2026-12A')).toEqual([
+      { person_code: 'DS1', name: 'Test Designer', clients: ['TEST-CLIENT-B'], pending_hours: 4, reminders_sent: ['DAY3'],
+        last_reminder_at: '2026-12-18T07:00:00Z' }
+    ]);
+    expect(E().getRemindersSent('2026-12A').DS1.DAY3.action).toBe('REMINDER_SENT');
   });
 });
 

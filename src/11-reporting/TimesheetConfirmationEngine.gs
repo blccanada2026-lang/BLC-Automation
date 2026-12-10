@@ -34,7 +34,8 @@ var TimesheetConfirmationEngine = (function () {
 
   var MODULE  = 'TimesheetConfirmationEngine';
   var TABLE   = 'FACT_TIMESHEET_CONFIRMATIONS';
-  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED', SENT_TO_CLIENT: 'SENT_TO_CLIENT', UNLOCK_SENT: 'UNLOCK_SENT' };
+  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED', SENT_TO_CLIENT: 'SENT_TO_CLIENT', UNLOCK_SENT: 'UNLOCK_SENT',
+                  REMINDER_SENT: 'REMINDER_SENT' };   // REMINDER_SENT: person_code, client '', dispute_notes = stage
   var STATUS  = { PENDING: 'PENDING', CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED' };
   var CLIENT_STATE = { LOCKED: 'LOCKED', READY: 'READY', IN_PROGRESS: 'IN_PROGRESS' };
   var PERIOD_RE = /^\d{4}-\d{2}[AB]$/;
@@ -158,10 +159,10 @@ var TimesheetConfirmationEngine = (function () {
     try {
       rows = DAL.readAll(Config.TABLES[TABLE] || TABLE, { callerModule: MODULE, periodId: partitionOf(periodId) }) || [];
     } catch (e) {
-      if (e && e.code === 'SHEET_NOT_FOUND') return { latest: {}, sent: {} };   // nothing yet this month
+      if (e && e.code === 'SHEET_NOT_FOUND') return { latest: {}, sent: {}, reminders: {} };   // nothing yet this month
       throw e;
     }
-    var latest = {}, sent = {};
+    var latest = {}, sent = {}, reminders = {};
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (String(r.period_id || '').trim() !== periodId) continue;
@@ -169,9 +170,16 @@ var TimesheetConfirmationEngine = (function () {
       var act = String(r.action || '').trim();
       if (act === ACTIONS.SENT_TO_CLIENT) { sent[cc] = r; continue; }
       if (act === ACTIONS.UNLOCK_SENT)    { sent[cc] = null; continue; }
-      latest[String(r.person_code || '').trim().toUpperCase() + '\x00' + cc] = r;
+      var pc = String(r.person_code || '').trim().toUpperCase();
+      if (act === ACTIONS.REMINDER_SENT) {
+        if (!reminders[pc]) reminders[pc] = {};
+        reminders[pc][String(r.dispute_notes || '').trim()] = r;   // stage → latest row
+        continue;
+      }
+      if (act !== ACTIONS.CONFIRMED && act !== ACTIONS.DISPUTED) continue;
+      latest[pc + '\x00' + cc] = r;
     }
-    return { latest: latest, sent: sent };
+    return { latest: latest, sent: sent, reminders: reminders };
   }
 
   function lockOf_(sentRow) {
@@ -261,7 +269,10 @@ var TimesheetConfirmationEngine = (function () {
         if (st.status === STATUS.DISPUTED) worst = STATUS.DISPUTED;
         else if (st.status === STATUS.PENDING && worst !== STATUS.DISPUTED) worst = STATUS.PENDING;
       });
-      persons.push({ person_code: pc, name: names[pc] || pc, status: worst, clients: pClients });
+      var rem = rr.reminders[pc] || {}, lastRem = '';
+      Object.keys(rem).forEach(function (k) { var t = isoOf_(rem[k].created_at); if (t > lastRem) lastRem = t; });
+      persons.push({ person_code: pc, name: names[pc] || pc, status: worst, clients: pClients,
+                     reminders_sent: Object.keys(rem).sort(), last_reminder_at: lastRem });
       summary.people++;
       summary[worst.toLowerCase()]++;
     });
@@ -300,17 +311,26 @@ var TimesheetConfirmationEngine = (function () {
   }
 
   /**
-   * People who still owe a confirmation (status PENDING on ≥1 client,
-   * including confirmations invalidated by changed hours). DISPUTED people
-   * are excluded — they acted; a dispute needs HR follow-up, not a reminder.
-   * Step 2 builds the list only; sending (sendReminders) is step 7.
+   * People who still owe a confirmation: status PENDING on ≥1 client that is
+   * NOT locked (already sent to the client — nagging is pointless). Includes
+   * confirmations invalidated by changed hours. DISPUTED people are
+   * excluded — they acted; a dispute needs HR follow-up, not a reminder.
+   * Each entry carries pending_hours and reminders_sent (stages).
    */
   function getPendingConfirmations(periodId) {
-    return getConfirmationStatus(periodId).persons
+    var st = getConfirmationStatus(periodId);
+    var locked = {}, hours = {};
+    st.clients.forEach(function (c) {
+      if (c.locked) locked[c.client_code] = true;
+      c.designers.forEach(function (d) { hours[d.person_code + '\x00' + c.client_code] = d.total_hours; });
+    });
+    return st.persons
       .map(function (p) {
-        return { person_code: p.person_code, name: p.name,
-                 clients: p.clients.filter(function (c) { return c.status === STATUS.PENDING; })
-                                   .map(function (c) { return c.client_code; }) };
+        var open = p.clients.filter(function (c) { return c.status === STATUS.PENDING && !locked[c.client_code]; })
+                            .map(function (c) { return c.client_code; });
+        var hrs = round2_(open.reduce(function (s, cc) { return s + (hours[p.person_code + '\x00' + cc] || 0); }, 0));
+        return { person_code: p.person_code, name: p.name, clients: open, pending_hours: hrs,
+                 reminders_sent: p.reminders_sent, last_reminder_at: p.last_reminder_at };
       })
       .filter(function (p) { return p.clients.length > 0; });
   }
@@ -364,6 +384,11 @@ var TimesheetConfirmationEngine = (function () {
     return readRows_(periodId).latest[key] || null;
   }
 
+  /** { PERSON → { stage → latest REMINDER_SENT row } } for the period. */
+  function getRemindersSent(periodId) {
+    return readRows_(requirePeriod_(periodId)).reminders;
+  }
+
   /** The client's SENT_TO_CLIENT (lock) row for the period, or null. */
   function getClientLock(clientCode, periodId) {
     periodId = requirePeriod_(periodId);
@@ -395,6 +420,7 @@ var TimesheetConfirmationEngine = (function () {
     getDefaultPeriod:        getDefaultPeriod,
     getRecentPeriods:        getRecentPeriods,
     getClientLock:           getClientLock,
+    getRemindersSent:        getRemindersSent,
     validateMarkSent:        validateMarkSent,
     partitionOf:             partitionOf,
     hashLines:               hashLines,

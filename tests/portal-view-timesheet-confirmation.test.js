@@ -25,7 +25,7 @@ beforeAll(() => {
 beforeEach(() => {
   ids = {}; calls = []; toasts = [];
   ['tsc-section', 'tsc-body', 'tsc-who', 'tsc-total', 'tsc-period', 'tsc-behalf-wrap', 'tsc-person', 'tsc-load-person',
-   'tsc-load-self', 'tst-section', 'tst-body', 'tst-period', 'tst-period-label', 'tst-summary', 'tst-refresh']
+   'tsc-load-self', 'tst-section', 'tst-body', 'tst-period', 'tst-period-label', 'tst-summary', 'tst-refresh', 'tst-remind-all']
     .forEach(id => { ids[id] = el('div'); });
   global.document = { createElement: el, getElementById: (id) => ids[id], createTextNode: (t) => Object.assign(el('#text'), { textContent: t }) };
   global.clearEl_ = (e) => { e.children = []; };

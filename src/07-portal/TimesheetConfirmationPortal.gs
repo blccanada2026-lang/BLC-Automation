@@ -20,7 +20,7 @@
 //   portal_markClientSentToClient(ptoken, periodId, clientCode)  — lock
 //   portal_unlockClientSent(ptoken, periodId, clientCode, reason) — CEO unlock
 //
-// Not here yet (step 7, email): portal_sendTimesheetReminder.
+//   portal_sendTimesheetReminder(ptoken, periodId, personCode)  — CEO/HR, blank = all pending
 // ============================================================
 
 /**
@@ -119,6 +119,22 @@ function portal_unlockClientSent(ptoken, periodId, clientCode, reason) {
   return JSON.stringify(stillLocked
     ? { ok: true, pending: true, queue_id: queueId, message: 'Submitted — the tracker will show it unlocked within a few minutes.' }
     : { ok: true, status: 'UNLOCKED', queue_id: queueId });
+}
+
+/**
+ * CEO/HR "Send reminder" (one person) / "Remind all pending" (personCode blank).
+ * DEV logs instead of emailing (see TimesheetConfirmationNotifier).
+ * @returns {string} JSON: { ok, sent, skipped_no_contact, errors, dev_logged }
+ */
+function portal_sendTimesheetReminder(ptoken, periodId, personCode) {
+  var email = PortalAuth.resolveEmail(ptoken);
+  var actor = RBAC.resolveActor(email);
+  RBAC.enforcePermission(actor, RBAC.ACTIONS.TIMESHEET_GENERATE);
+  RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.TIMESHEET_GENERATE);
+  var pid = String(periodId || '').trim() || TimesheetConfirmationEngine.getDefaultPeriod();
+  var r = TimesheetConfirmationNotifier.sendManual(actor, pid, personCode);
+  return JSON.stringify({ ok: true, sent: r.sent, skipped_no_contact: r.skipped_no_contact,
+                          errors: r.errors, dev_logged: r.dev_logged, partial: r.partial });
 }
 
 // ── private helpers ─────────────────────────────────────────

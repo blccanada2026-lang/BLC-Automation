@@ -478,6 +478,7 @@
         <label for="tst-period" style="margin:0">Period</label>
         <select id="tst-period"></select>
         <span id="tst-summary" style="font-size:12px;color:var(--c-muted)"></span>
+        <button class="btn-muted btn-sm" id="tst-remind-all" style="display:none">✉ Remind all pending</button>
       </div>
       <div class="dash-panel-body" id="tst-body"><div class="dash-empty">Loading…</div></div>
     </div>
@@ -2130,6 +2131,13 @@ function renderTsTracker_(d) {
     s.people + ' people · ' + s.confirmed + ' confirmed · ' + s.pending + ' pending · ' + s.disputed + ' disputed · ' +
     s.ready_clients + ' of ' + s.clients + ' clients ready · ' + s.locked_clients + ' sent';
 
+  var remindAll = document.getElementById('tst-remind-all');
+  remindAll.style.display = (d.period_closed && s.pending > 0) ? 'inline-block' : 'none';
+  remindAll.disabled = false;
+  remindAll.onclick = function() { tstSendReminder_(d.period_id, '', remindAll); };
+  _tst.lastReminder = {};
+  (d.persons || []).forEach(function(p) { _tst.lastReminder[p.person_code] = p.last_reminder_at || ''; });
+
   var body = document.getElementById('tst-body');
   clearEl_(body);
   if (!d.clients || !d.clients.length) { body.appendChild(makeEmptyDiv_('No hours logged for ' + d.period_id + '.')); return; }
@@ -2191,8 +2199,14 @@ function renderTstClient_(d, c) {
     if (p.changed_since_confirmed) notes.push('Hours changed since last action');
     if (p.status === 'DISPUTED' && p.dispute_notes) notes.push('Dispute: ' + p.dispute_notes);
     if (p.on_behalf && p.status !== 'PENDING') notes.push('By ' + p.acted_by + ' on behalf');
+    if (p.status === 'PENDING' && _tst.lastReminder[p.person_code]) notes.push('Reminded ' + tscDate_(_tst.lastReminder[p.person_code]));
     tr.appendChild(tscEl_('td', notes.join(' · ')));
     var act = tscEl_('td');
+    if (p.status === 'PENDING' && !c.locked && d.period_closed) {
+      var sr = tscEl_('button', '✉ Send reminder', 'btn-muted btn-sm');
+      sr.addEventListener('click', function() { tstSendReminder_(d.period_id, p.person_code, sr); });
+      act.appendChild(sr);
+    }
     if (document.getElementById('tsc-section').style.display !== 'none' && p.status !== 'CONFIRMED') {
       var rb = tscEl_('button', 'Review / confirm for them', 'btn-muted btn-sm');
       rb.addEventListener('click', function() {
@@ -2209,6 +2223,26 @@ function renderTstClient_(d, c) {
   tbl.appendChild(tb);
   var wrap = tscEl_('div', null, 'dash-panel-body'); wrap.appendChild(tbl); card.appendChild(wrap);
   return card;
+}
+
+var _tst = { lastReminder: {} };
+
+function tstSendReminder_(periodId, personCode, btn) {
+  btn.disabled = true;
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      var r = JSON.parse(json);
+      var parts = [];
+      if (r.sent && r.sent.length) parts.push('Reminder sent to ' + r.sent.join(', '));
+      if (r.dev_logged && r.dev_logged.length) parts.push('DEV — logged only (no email) for ' + r.dev_logged.join(', '));
+      if (r.skipped_no_contact && r.skipped_no_contact.length) parts.push('No current email for ' + r.skipped_no_contact.join(', ') + ' — confirm on their behalf');
+      if (r.errors && r.errors.length) parts.push('Failed: ' + r.errors.join('; '));
+      if (!parts.length) parts.push('Nobody pending to remind.');
+      showToast(parts.join(' • '), (r.errors && r.errors.length) ? 'error' : 'success');
+      loadTsTracker_(periodId);
+    })
+    .withFailureHandler(function(err) { btn.disabled = false; showToast('Error: ' + (err.message || String(err)), 'error'); })
+    .portal_sendTimesheetReminder(periodId, personCode || '');
 }
 
 // CEO only (server re-checks TIMESHEET_UNLOCK_SENT). First click asks for a reason.

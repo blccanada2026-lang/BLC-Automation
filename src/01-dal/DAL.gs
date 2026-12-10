@@ -131,7 +131,8 @@ var DAL = (function () {
     'FACT_QC_REVIEW_SESSIONS':  ['QcReviewDAL'],
     'FACT_QC_REVIEW_CHECKLISTS': ['QcReviewDAL'],
     'FACT_QC_FINDINGS':          ['QcReviewDAL', 'QCHandler'],
-    'FACT_TIMESHEET_CONFIRMATIONS': ['TimesheetConfirmationHandler'],   // Priority 1 (2026-12-09)
+    'FACT_TIMESHEET_CONFIRMATIONS': ['TimesheetConfirmationHandler',     // Priority 1 (2026-12-09)
+                                     'TimesheetConfirmationNotifier'],   // REMINDER_SENT rows only (2026-12-10)
 
     // ── View tables (rebuilt projections) ───────────────────
     'VW_JOB_CURRENT_STATE':  ['EventReplayEngine', 'JobCreateHandler', 'JobAssignHandler', 'JobStartHandler',
