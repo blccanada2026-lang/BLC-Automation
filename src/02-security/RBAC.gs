@@ -185,6 +185,13 @@ var RBAC = (function () {
     // CTO 2026-12-10: undo a mistaken "Mark as Sent" (appends an UNLOCK_SENT
     // row to FACT_TIMESHEET_CONFIRMATIONS). CEO only — not ADMIN/HR/SYSTEM.
     TIMESHEET_UNLOCK_SENT: 'TIMESHEET_UNLOCK_SENT',
+    // Priority 2 (CTO-approved 2026-12-10): supplemental hours (training,
+    // admin, meetings, special, misc). SUBMIT: TEAM_LEAD for direct reports
+    // (DIM_STAFF_ROSTER supervisor_code = TL), PM/CEO/HR_ACCOUNTING for
+    // anyone — scope in ACTION_SCOPES. APPROVE: CEO + HR_ACCOUNTING only.
+    // SYSTEM is deliberately NOT granted either.
+    SUPPLEMENTAL_HOURS_SUBMIT:  'SUPPLEMENTAL_HOURS_SUBMIT',
+    SUPPLEMENTAL_HOURS_APPROVE: 'SUPPLEMENTAL_HOURS_APPROVE',
     REPORT_GENERATE:     'REPORT_GENERATE',     // Generate payroll/operational reports
     // ── Queue ────────────────────────────────────────────────
     QUEUE_MODIFY:       'QUEUE_MODIFY',    // Update STG_PROCESSING_QUEUE entries
@@ -234,7 +241,8 @@ var RBAC = (function () {
   // only confirm their OWN timesheet). Roles absent from an action's map get
   // its `_default`. Read via getActionScope(actor, action).
   var ACTION_SCOPES = {
-    TIMESHEET_CONFIRM: { _default: 'SELF', CEO: 'ALL', HR_ACCOUNTING: 'ALL' }
+    TIMESHEET_CONFIRM: { _default: 'SELF', CEO: 'ALL', HR_ACCOUNTING: 'ALL' },
+    SUPPLEMENTAL_HOURS_SUBMIT: { _default: 'SELF', TEAM_LEAD: 'TEAM', PM: 'ALL', CEO: 'ALL', HR_ACCOUNTING: 'ALL' }
   };
 
   var ROLE_SCOPES = {
@@ -306,6 +314,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  false,
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -348,6 +358,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -398,6 +410,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  false,
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -440,6 +454,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    false,  // PM cannot change system config
@@ -482,6 +498,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       TIMESHEET_UNLOCK_SENT: true,  // CEO only (CTO 2026-12-10)
+      SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
+      SUPPLEMENTAL_HOURS_APPROVE: true,   // P2: CEO + HR_ACCOUNTING only
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -524,6 +542,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  true,   // matches BILLING_RUN's scope — corrected 2026-08-06, explicit business decision
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  false,
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -572,6 +592,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: no automation confirms hours — deliberate break from "SYSTEM: true for all"
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  false,
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -613,6 +635,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  false,
+      SUPPLEMENTAL_HOURS_APPROVE: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -659,6 +683,8 @@ var RBAC = (function () {
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       TIMESHEET_UNLOCK_SENT: false,
+      SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
+      SUPPLEMENTAL_HOURS_APPROVE: true,   // P2: CEO + HR_ACCOUNTING only
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,

@@ -453,6 +453,19 @@ var SCHEMAS = {
     'created_at', 'created_by', 'actor_role', 'confirmed_on_behalf', 'idempotency_key'
   ],
 
+  // FACT_SUPPLEMENTAL_HOURS — Priority 2 (2026-12-10). Append-only,
+  // partitioned by period_id = month of work_date. A TL/PM/CEO/HR
+  // submission writes one PENDING_APPROVAL row; CEO/HR then append an
+  // APPROVED or REJECTED row whose ref_event_id = the submission's
+  // event_id (other fields copied for readability). Latest decision row per
+  // entry wins; only APPROVED hours enter payroll (hours × pay_design, INR).
+  // billable + client_code are stored now, wired into billing later.
+  'FACT_SUPPLEMENTAL_HOURS': [
+    'event_id', 'period_id', 'person_code', 'category', 'hours', 'work_date',
+    'client_code', 'billable', 'notes', 'status', 'submitted_by', 'approved_by',
+    'approval_notes', 'created_at', 'actor_role', 'idempotency_key', 'ref_event_id'
+  ],
+
   'FACT_PERFORMANCE_RATINGS': [
     'rating_id', 'period_id',
     'ratee_code', 'rater_code', 'rater_role',
@@ -584,7 +597,9 @@ var FACT_TABLE_NAMES = [
   'FACT_QC_REVIEW_CHECKLISTS',
   'FACT_QC_FINDINGS',
   // Priority 1 billing reconciliation (2026-12-09)
-  'FACT_TIMESHEET_CONFIRMATIONS'
+  'FACT_TIMESHEET_CONFIRMATIONS',
+  // Priority 2 payroll automation (2026-12-10)
+  'FACT_SUPPLEMENTAL_HOURS'
 ];
 
 // ── Non-partitioned FACT tables — plain static tabs (no period suffix) ────

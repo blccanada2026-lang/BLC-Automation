@@ -200,6 +200,7 @@ var Config = (function () {
     FACT_QC_REVIEW_CHECKLISTS: 'FACT_QC_REVIEW_CHECKLISTS', // QC reviewer checklist responses — partitioned (T13 QMS Layer 2)
     FACT_QC_FINDINGS:          'FACT_QC_FINDINGS',           // QC structured defect findings — partitioned (T13 QMS Layer 3)
     FACT_PERFORMANCE_RATINGS: 'FACT_PERFORMANCE_RATINGS',
+    FACT_SUPPLEMENTAL_HOURS:  'FACT_SUPPLEMENTAL_HOURS',  // TL/PM-submitted training/admin/meeting hours + CEO/HR approve/reject rows — partitioned by work month (T10, Priority 2)
     FACT_TIMESHEET_CONFIRMATIONS: 'FACT_TIMESHEET_CONFIRMATIONS', // designer confirm/dispute of their hours per semi-monthly period + client — partitioned by the CONFIRMED period's month (T11, Priority 1)
     FACT_QUARTERLY_BONUS:     'FACT_QUARTERLY_BONUS',     // quarterly + annual bonus calculations (separate from payroll)
     DIM_SOP_UPLOADS:            'DIM_SOP_UPLOADS',           // uploaded SOP source documents pending structuring (T13)
@@ -317,7 +318,10 @@ var Config = (function () {
     // Priority 1 timesheet confirmation (2026-12-09) — TimesheetConfirmationHandler
     TIMESHEET_CONFIRM:     'TIMESHEET_CONFIRM',      // designer (or CEO/HR on behalf) confirms/disputes hours
     TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT',  // CEO/HR marks a client+period sent → LOCKED
-    TIMESHEET_CLIENT_UNLOCK: 'TIMESHEET_CLIENT_UNLOCK' // CEO undoes a mistaken Mark as Sent (2026-12-10)
+    TIMESHEET_CLIENT_UNLOCK: 'TIMESHEET_CLIENT_UNLOCK', // CEO undoes a mistaken Mark as Sent (2026-12-10)
+    // Priority 2 supplemental hours (2026-12-10)
+    SUPPLEMENTAL_HOURS_SUBMIT:   'SUPPLEMENTAL_HOURS_SUBMIT',   // TL/PM/CEO/HR submits hours → SupplementalHoursHandler
+    SUPPLEMENTAL_HOURS_DECISION: 'SUPPLEMENTAL_HOURS_DECISION'  // CEO/HR approves/rejects → SupplementalHoursApprovalHandler
   };
 
   // ──────────────────────────────────────────────────────────
