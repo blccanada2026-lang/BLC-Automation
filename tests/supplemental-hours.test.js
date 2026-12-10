@@ -88,14 +88,20 @@ test('registration + RBAC matrix: SUBMIT = TL/PM/CEO/HR; APPROVE = CEO/HR; not S
 describe('SUPPLEMENTAL_HOURS_SUBMIT', () => {
   test('happy path (bulk): TL submits for two direct reports → PENDING rows in the work month partition', () => {
     const r = submit(TL, [entry(), entry({ person_code: 'QC1', category: 'MEETINGS', hours: 1.5, client_code: 'test-client',
-                                            billable: true, work_date: '2026-11-28' })]);
+                                            billable: true, work_date: '2026-12-01' })]);
     expect(r).toMatchObject({ success: true, status: 'SUBMITTED' });
-    expect(rows()).toHaveLength(1);
-    expect(rows('2026-11')).toHaveLength(1);
+    expect(rows()).toHaveLength(2);
     expect(rows()[0]).toMatchObject({ person_code: 'DS1', category: 'TRAINING', hours: 2, status: 'PENDING_APPROVAL',
       submitted_by: 'TLM', actor_role: 'TEAM_LEAD', billable: 'FALSE', ref_event_id: '', period_id: '2026-12' });
-    expect(rows('2026-11')[0]).toMatchObject({ client_code: 'TEST-CLIENT', billable: 'TRUE', period_id: '2026-11' });
-    expect(appendRowsCalls.every(c => c[2] === 'SupplementalHoursHandler')).toBe(true);
+    expect(rows()[1]).toMatchObject({ client_code: 'TEST-CLIENT', billable: 'TRUE', category: 'MEETINGS' });
+    expect(appendRowsCalls).toEqual([[T, '2026-12', 'SupplementalHoursHandler', 2]]);   // one write
+  });
+
+  test('earlier month goes to its own partition; a batch spanning two months is refused (nothing written)', () => {
+    expect(submit(TL, [entry({ work_date: '2026-11-28' })]).success).toBe(true);
+    expect(rows('2026-11')[0]).toMatchObject({ period_id: '2026-11' });
+    expect(() => submit(TL, [entry(), entry({ work_date: '2026-11-27' })], 'Q2')).toThrow(/same month/);
+    expect(rows()).toHaveLength(0);
   });
 
   test('RBAC denial: designer / admin / system cannot submit', () => {
@@ -184,6 +190,8 @@ describe('SUPPLEMENTAL_HOURS_DECISION + engine', () => {
 
   test('invalid: unknown decision throws; unknown id / already decided / own hours are skipped with reasons', () => {
     expect(() => decide(HR, 'MAYBE', [ids[0]])).toThrow();
+    expect(() => A().handle(item('DX', { decision: 'APPROVED', items: [{ event_id: ids[0], period_id: '2026-12' },
+                                                                       { event_id: 'X', period_id: '2026-11' }] }), HR)).toThrow(/same month/);
     decide(HR, 'APPROVED', [ids[0]]);
     const r = decide(CEO, 'APPROVED', [ids[0], 'EVT-NOPE', ids[1]], 'D2');
     expect(r.applied).toEqual([ids[1]]);

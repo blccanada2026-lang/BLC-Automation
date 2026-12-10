@@ -9,7 +9,8 @@
 //
 // Priority 2 step 3 (2026-12-10). Queue form type SUPPLEMENTAL_HOURS_DECISION.
 // Payload: { decision: 'APPROVED'|'REJECTED', approval_notes?,
-//            items: [ { event_id, period_id } ] }   (1–100 items; bulk approve)
+//            items: [ { event_id, period_id } ] }   (1–100 items, ALL in the
+//            same month — one partition, one write, so a retry can't skip any)
 //
 // Appends one APPROVED / REJECTED row per item to FACT_SUPPLEMENTAL_HOURS
 // (A5 — the PENDING_APPROVAL row is never touched), ref_event_id = the entry,
@@ -64,6 +65,9 @@ var SupplementalHoursApprovalHandler = (function () {
       }
       var it = ValidationEngine.validate(ITEM_SCHEMA, items[i], { module: MODULE, actor: actor });
       var id = String(it.event_id).trim(), p = String(it.period_id).trim();
+      if (p !== String(items[0].period_id).trim()) {
+        throw new Error(MODULE + ': all items in one decision must be in the same month — decide ' + p + ' separately');
+      }
       if (seen[id]) continue;
       seen[id] = true;
       if (!entriesByPeriod[p]) {

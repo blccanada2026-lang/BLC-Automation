@@ -9,8 +9,10 @@
 //
 // Priority 2 step 2 (2026-12-10). Queue form type SUPPLEMENTAL_HOURS_SUBMIT.
 // Payload: { entries: [ { person_code, category, hours, work_date,
-//                         client_code?, billable?, notes } ] }  (1–50 entries;
-//          bulk mode = several entries in one submission)
+//                         client_code?, billable?, notes } ] }  (1–50 entries,
+//          ALL in the same month — bulk mode is "many entries for one
+//          period" per the brief. One month = one partition = one write, so a
+//          retry after a partial failure can never skip unwritten entries.)
 //
 // Writes one PENDING_APPROVAL row per entry to FACT_SUPPLEMENTAL_HOURS, in
 // the partition of the entry's work month. ALL-OR-NOTHING: if any entry is
@@ -84,6 +86,11 @@ var SupplementalHoursHandler = (function () {
         throw new Error(MODULE + ': ' + label + ': ' + scope.error);
       }
 
+      var month = SupplementalHoursEngine.periodOf(shaped.work_date);
+      if (i > 0 && month && clean[0].period_id && month !== clean[0].period_id) {
+        throw new Error(MODULE + ': all entries in one submission must be in the same month (' + clean[0].period_id +
+                        ') — submit ' + month + ' separately');
+      }
       var v = SupplementalHoursEngine.validateSubmission(shaped, now, stateCache);
       v.errors.forEach(function (e) { errors.push(label + ': ' + e); });
       clean.push(v.clean);
