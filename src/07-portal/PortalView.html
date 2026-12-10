@@ -114,6 +114,14 @@
     .tsc-toolbar select, .tsc-toolbar input { width:auto; padding:6px 8px; border:1px solid var(--c-border);
                     border-radius:6px; font-size:13px; }
 
+    /* ── Supplemental hours (Priority 2) ───────────────── */
+    .sup-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .sup-table th, .sup-table td { padding:6px 6px; border-bottom:1px solid #f1f5f9; text-align:left; vertical-align:top; }
+    .sup-table input, .sup-table select { width:100%; padding:4px 6px; border:1px solid var(--c-border); border-radius:4px; font-size:12px; }
+    .sup-table input[type=checkbox] { width:auto; }
+    .sup-errors { margin:8px 14px; padding:8px 12px; font-size:12px; color:#991b1b; background:#fee2e2; border-radius:6px; }
+    .sup-month { padding:8px 14px; font-weight:700; font-size:12px; background:#f8fafc; border-bottom:1px solid var(--c-border); }
+
     /* ── Payroll status badges ──────────────────────────── */
     .pay-badge { display:inline-block; padding:3px 9px; border-radius:12px;
                  font-size:11px; font-weight:700; letter-spacing:.04em; }
@@ -481,6 +489,41 @@
         <button class="btn-muted btn-sm" id="tst-remind-all" style="display:none">✉ Remind all pending</button>
       </div>
       <div class="dash-panel-body" id="tst-body"><div class="dash-empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <!-- ══ SUBMIT SUPPLEMENTAL HOURS — TL/PM/CEO/HR (Priority 2) ═ -->
+  <div id="sup-section" style="display:none; margin-top:24px">
+    <div class="dash-panel">
+      <div class="dash-panel-hdr">
+        <span>Submit Supplemental Hours <span style="font-weight:400;color:var(--c-muted);font-size:12px">— training, admin, meetings, special, misc · all rows in one month</span></span>
+        <button class="btn-muted btn-sm" id="sup-refresh">↻ Refresh</button>
+      </div>
+      <div id="sup-errors" class="sup-errors" style="display:none"></div>
+      <div class="dash-panel-body" id="sup-body"><div class="dash-empty">Loading…</div></div>
+      <div class="tsc-toolbar">
+        <button class="btn-muted btn-sm" id="sup-add-row">+ Add row</button>
+        <button class="btn-primary btn-sm" id="sup-submit">Submit for approval</button>
+      </div>
+      <div class="sup-month">My submissions (this month and last)</div>
+      <div class="dash-panel-body" id="sup-mine"><div class="dash-empty">—</div></div>
+    </div>
+  </div>
+
+  <!-- ══ SUPPLEMENTAL HOURS APPROVALS — CEO/HR (Priority 2) ═══ -->
+  <div id="supa-section" style="display:none; margin-top:24px">
+    <div class="dash-panel">
+      <div class="dash-panel-hdr">
+        <span>Supplemental Hours Approvals</span>
+        <button class="btn-muted btn-sm" id="supa-refresh">↻ Refresh</button>
+      </div>
+      <div class="tsc-toolbar">
+        <label for="supa-period" style="margin:0">Month</label>
+        <select id="supa-period"></select>
+        <span id="supa-summary" style="font-size:12px;color:var(--c-muted)"></span>
+        <button class="btn-success btn-sm" id="supa-approve-selected" style="display:none">✓ Approve selected</button>
+      </div>
+      <div class="dash-panel-body" id="supa-body"><div class="dash-empty">Loading…</div></div>
     </div>
   </div>
 
@@ -1422,6 +1465,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('my-hours-designer-filter').addEventListener('change', applyMyHoursFilters_);
   document.getElementById('my-hours-hdr').addEventListener('click', function() { setMyHoursExpanded_(!_myHoursExpanded); });
   wireTimesheetConfirmation_();
+  wireSupplemental_();
 
   document.getElementById('create-client').addEventListener('change', onCreateClientChange);
 
@@ -1642,6 +1686,15 @@ function onDataLoaded(jsonStr) {
   if (_data.perms.canGenerateTimesheet) {
     document.getElementById('tst-section').style.display = 'block';
     loadTsTracker_('');
+  }
+  // Priority 2 — supplemental hours (real session only; hidden in Preview-As)
+  if (_data.perms.canSubmitSupplemental) {
+    document.getElementById('sup-section').style.display = 'block';
+    loadSupForm_();
+  }
+  if (_data.perms.canApproveSupplemental) {
+    document.getElementById('supa-section').style.display = 'block';
+    loadSupApprovals_('');
   }
 
   // Show My Hours panel for anyone who can log work
@@ -1919,6 +1972,8 @@ function renderPortal_(data) {
   // act as the real (CEO) session on the previewed person's behalf.
   document.getElementById('tsc-section').style.display = 'none';
   document.getElementById('tst-section').style.display = 'none';
+  document.getElementById('sup-section').style.display = 'none';
+  document.getElementById('supa-section').style.display = 'none';
 
   var myHoursSection = document.getElementById('my-hours-section');
   if (perms.canLogWork && data.my_hours) {
@@ -2281,6 +2336,264 @@ function wireTimesheetConfirmation_() {
   });
   document.getElementById('tst-period').addEventListener('change', function() { loadTsTracker_(this.value); });
   document.getElementById('tst-refresh').addEventListener('click', function() { loadTsTracker_(document.getElementById('tst-period').value); });
+}
+
+// ── Priority 2: Supplemental hours ──────────────────────────
+var _sup  = { form: null, rows: [] };
+var _supa = { data: null, selected: {}, rejecting: '' };
+var SUP_BADGES = { PENDING_APPROVAL: ['⏳ Pending', 'ts-pend'], APPROVED: ['✅ Approved', 'ts-ok'], REJECTED: ['❌ Rejected', 'ts-bad'] };
+
+function supBadge_(status) {
+  var b = SUP_BADGES[status] || [status, 'ts-pend'];
+  return tscEl_('span', b[0], 'badge badge-' + b[1]);
+}
+function supSelect_(options, value, blankLabel) {
+  var sel = document.createElement('select');
+  if (blankLabel !== undefined) { var o0 = tscEl_('option', blankLabel); o0.value = ''; sel.appendChild(o0); }
+  options.forEach(function(o) {
+    var opt = tscEl_('option', o.label); opt.value = o.value; if (o.value === value) opt.selected = true; sel.appendChild(opt);
+  });
+  return sel;
+}
+function supShowErrors_(errors) {
+  var box = document.getElementById('sup-errors');
+  clearEl_(box);
+  if (!errors || !errors.length) { box.style.display = 'none'; return; }
+  errors.forEach(function(e) { box.appendChild(tscEl_('div', e)); });
+  box.style.display = 'block';
+}
+function supNewRow_() {
+  var f = _sup.form || {};
+  return { person_code: '', category: 'TRAINING', hours: '', work_date: f.today || '', client_code: '', billable: false, notes: '' };
+}
+
+function loadSupForm_() {
+  var body = document.getElementById('sup-body');
+  clearEl_(body); body.appendChild(makeEmptyDiv_('Loading…'));
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      try {
+        _sup.form = JSON.parse(json);
+        if (!_sup.rows.length) _sup.rows = [supNewRow_()];
+        renderSupForm_(); renderSupMine_();
+      } catch (e) { clearEl_(body); body.appendChild(makeEmptyDiv_('Error loading form.')); }
+    })
+    .withFailureHandler(function(err) {
+      clearEl_(body); body.appendChild(makeEmptyDiv_('Could not load: ' + (err.message || String(err))));
+    })
+    .portal_getSupplementalForm();
+}
+
+function renderSupForm_() {
+  var f = _sup.form, body = document.getElementById('sup-body');
+  clearEl_(body);
+  if (!f.people.length) { body.appendChild(makeEmptyDiv_('No one on your team to submit hours for.')); return; }
+  var t = tscEl_('table', null, 'sup-table'), hr = document.createElement('tr');
+  ['Staff member', 'Category', 'Hours', 'Date', 'Client', 'Billable', 'What were the hours for?', ''].forEach(function(h) { hr.appendChild(tscEl_('th', h)); });
+  var thead = document.createElement('thead'); thead.appendChild(hr); t.appendChild(thead);
+  var tb = document.createElement('tbody');
+  var people  = f.people.map(function(p) { return { value: p.person_code, label: p.name + ' (' + p.person_code + ')' }; });
+  var cats    = f.categories.map(function(c) { return { value: c, label: c.charAt(0) + c.slice(1).toLowerCase() }; });
+  var clients = f.clients.map(function(c) { return { value: c.client_code, label: c.client_code }; });
+
+  _sup.rows.forEach(function(r, i) {
+    var tr = document.createElement('tr');
+    var cell = function(el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); return el; };
+    var who = cell(supSelect_(people, r.person_code, '— choose —'));
+    who.addEventListener('change', function() { r.person_code = this.value; });
+    var cat = cell(supSelect_(cats, r.category));
+    cat.addEventListener('change', function() { r.category = this.value; });
+    var hrs = cell(document.createElement('input'));
+    hrs.type = 'number'; hrs.min = '0.25'; hrs.max = String(f.max_hours); hrs.step = '0.25'; hrs.value = r.hours; hrs.style.width = '70px';
+    hrs.addEventListener('input', function() { r.hours = this.value; });
+    var dt = cell(document.createElement('input'));
+    dt.type = 'date'; dt.max = f.today; dt.value = r.work_date;
+    dt.addEventListener('change', function() { r.work_date = this.value; });
+    var cl = cell(supSelect_(clients, r.client_code, '— none —'));
+    var bill = cell(document.createElement('input'));
+    bill.type = 'checkbox'; bill.checked = !!r.billable; bill.disabled = !r.client_code;
+    bill.title = 'Billable hours appear on the client\'s billing — needs a client';
+    cl.addEventListener('change', function() {
+      r.client_code = this.value; bill.disabled = !this.value;
+      if (!this.value) { bill.checked = false; r.billable = false; }
+    });
+    bill.addEventListener('change', function() { r.billable = this.checked; });
+    var notes = cell(document.createElement('input'));
+    notes.type = 'text'; notes.maxLength = 500; notes.value = r.notes; notes.placeholder = 'e.g. SBS job allocation';
+    notes.addEventListener('input', function() { r.notes = this.value; });
+    var del = cell(tscEl_('button', '✕', 'btn-muted btn-sm'));
+    del.title = 'Remove row';
+    del.disabled = _sup.rows.length === 1;
+    del.addEventListener('click', function() { _sup.rows.splice(i, 1); renderSupForm_(); });
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  body.appendChild(t);
+}
+
+function renderSupMine_() {
+  var box = document.getElementById('sup-mine'), mine = (_sup.form && _sup.form.my_submissions) || [];
+  clearEl_(box);
+  if (!mine.length) { box.appendChild(makeEmptyDiv_('Nothing submitted this month or last.')); return; }
+  var t = tscEl_('table', null, 'sup-table'), hr = document.createElement('tr');
+  ['Date', 'Staff', 'Category', 'Hours', 'Client', 'Status', 'Notes'].forEach(function(h) { hr.appendChild(tscEl_('th', h)); });
+  t.appendChild(hr);
+  mine.forEach(function(e) {
+    var tr = document.createElement('tr');
+    [e.work_date, e.person_code, e.category, String(e.hours), (e.client_code || '') + (e.billable ? ' (billable)' : '')].forEach(function(v) {
+      tr.appendChild(tscEl_('td', v));
+    });
+    var st = document.createElement('td'); st.appendChild(supBadge_(e.status)); tr.appendChild(st);
+    tr.appendChild(tscEl_('td', e.notes + (e.status === 'REJECTED' && e.approval_notes ? ' — rejected: ' + e.approval_notes : '')));
+    t.appendChild(tr);
+  });
+  box.appendChild(t);
+}
+
+function submitSup_() {
+  var btn = document.getElementById('sup-submit');
+  var entries = _sup.rows.map(function(r) {
+    return { person_code: r.person_code, category: r.category, hours: Number(r.hours), work_date: r.work_date,
+             client_code: r.client_code, billable: !!(r.billable && r.client_code), notes: String(r.notes || '').trim() };
+  });
+  var missing = [];
+  entries.forEach(function(e, i) {
+    if (!e.person_code) missing.push('Row ' + (i + 1) + ': choose a staff member');
+    if (!(e.hours > 0)) missing.push('Row ' + (i + 1) + ': enter the hours');
+    if (!e.work_date) missing.push('Row ' + (i + 1) + ': choose a date');
+    if (!e.notes) missing.push('Row ' + (i + 1) + ': say what the hours were for');
+  });
+  if (missing.length) { supShowErrors_(missing); return; }
+  supShowErrors_([]);
+  btn.disabled = true;
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      btn.disabled = false;
+      var r = JSON.parse(json);
+      if (!r.ok) { supShowErrors_(r.errors || ['Not submitted.']); return; }
+      showToast(r.pending ? r.message : entries.length + ' entr' + (entries.length === 1 ? 'y' : 'ies') + ' submitted for approval', 'success');
+      _sup.rows = [supNewRow_()];
+      loadSupForm_();
+    })
+    .withFailureHandler(function(err) { btn.disabled = false; supShowErrors_([err.message || String(err)]); })
+    .portal_submitSupplementalHours(JSON.stringify({ entries: entries }));
+}
+
+// ── CEO/HR: approvals ───────────────────────────────────────
+function loadSupApprovals_(periodId) {
+  var body = document.getElementById('supa-body');
+  clearEl_(body); body.appendChild(makeEmptyDiv_('Loading…'));
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      try { _supa.data = JSON.parse(json); _supa.selected = {}; _supa.rejecting = ''; renderSupApprovals_(); }
+      catch (e) { clearEl_(body); body.appendChild(makeEmptyDiv_('Error loading approvals.')); }
+    })
+    .withFailureHandler(function(err) {
+      clearEl_(body); body.appendChild(makeEmptyDiv_('Could not load: ' + (err.message || String(err))));
+    })
+    .portal_getSupplementalApprovals(periodId || '');
+}
+
+function supaMonths_(current) {
+  var out = [], y = +current.substring(0, 4), m = +current.substring(5, 7);
+  for (var i = 0; i < 6; i++) {
+    out.push(y + '-' + (m < 10 ? '0' : '') + m);
+    m--; if (m === 0) { m = 12; y--; }
+  }
+  return out;
+}
+
+function renderSupApprovals_() {
+  var d = _supa.data, dash = d.dashboard, body = document.getElementById('supa-body');
+  var sel = document.getElementById('supa-period');
+  if (!(sel.options && sel.options.length)) tscFillPeriods_(sel, supaMonths_(dash.period_id), dash.period_id);
+  var h = dash.hours_by_status;
+  document.getElementById('supa-summary').textContent = dash.period_id + ': ' + h.APPROVED + 'h approved' +
+    (dash.approved_billable_hours ? ' (' + dash.approved_billable_hours + 'h billable)' : '') + ' · ' +
+    h.PENDING_APPROVAL + 'h pending · ' + h.REJECTED + 'h rejected' + (dash.locked ? ' · 🔒 payroll locked' : '');
+  clearEl_(body);
+  var pending = d.pending || [];
+  document.getElementById('supa-approve-selected').style.display = pending.length ? 'inline-block' : 'none';
+  if (!pending.length) { body.appendChild(makeEmptyDiv_('Nothing waiting for approval.')); return; }
+
+  var byMonth = {};
+  pending.forEach(function(e) { (byMonth[e.period_id] = byMonth[e.period_id] || []).push(e); });
+  Object.keys(byMonth).sort().reverse().forEach(function(p) {
+    body.appendChild(tscEl_('div', p + ' — ' + byMonth[p].length + ' pending', 'sup-month'));
+    var t = tscEl_('table', null, 'sup-table'), hr = document.createElement('tr');
+    ['', 'Staff', 'Category', 'Hours', 'Date', 'Client', 'Notes', 'Submitted by', ''].forEach(function(x) { hr.appendChild(tscEl_('th', x)); });
+    t.appendChild(hr);
+    byMonth[p].forEach(function(e) { t.appendChild(renderSupaRow_(e, d.self_code)); });
+    body.appendChild(t);
+  });
+}
+
+function renderSupaRow_(e, selfCode) {
+  var tr = document.createElement('tr'), own = e.person_code === selfCode;
+  var ck = document.createElement('input'); ck.type = 'checkbox'; ck.disabled = own;
+  ck.checked = !!_supa.selected[e.event_id];
+  ck.addEventListener('change', function() { if (this.checked) _supa.selected[e.event_id] = e.period_id; else delete _supa.selected[e.event_id]; });
+  var c0 = document.createElement('td'); c0.appendChild(ck); tr.appendChild(c0);
+  [e.person_code, e.category, String(e.hours), e.work_date, (e.client_code || '—') + (e.billable ? ' · billable' : ''), e.notes,
+   e.submitted_by + ' (' + tscDate_(e.submitted_at) + ')'].forEach(function(v) { tr.appendChild(tscEl_('td', v)); });
+  var act = document.createElement('td');
+  if (own) { act.appendChild(tscEl_('span', 'Your own hours — another approver must decide', 'tsc-note')); tr.appendChild(act); return tr; }
+  if (_supa.rejecting === e.event_id) {
+    var reason = document.createElement('input'); reason.type = 'text'; reason.placeholder = 'Reason (optional)'; reason.maxLength = 500;
+    var go = tscEl_('button', 'Confirm reject', 'btn-danger btn-sm');
+    var cancel = tscEl_('button', 'Cancel', 'btn-muted btn-sm');
+    go.addEventListener('click', function() {
+      go.disabled = true;
+      supaCall_(function(r) { return r.portal_rejectSupplementalHours(e.event_id, reason.value.trim(), e.period_id); }, 'Rejected');
+    });
+    cancel.addEventListener('click', function() { _supa.rejecting = ''; renderSupApprovals_(); });
+    act.appendChild(reason); act.appendChild(go); act.appendChild(cancel);
+  } else {
+    var ok = tscEl_('button', '✓ Approve', 'btn-success btn-sm');
+    var no = tscEl_('button', '✕ Reject', 'btn-muted btn-sm');
+    ok.addEventListener('click', function() {
+      ok.disabled = true;
+      supaCall_(function(r) { return r.portal_approveSupplementalHours(e.event_id, e.period_id); }, 'Approved');
+    });
+    no.addEventListener('click', function() { _supa.rejecting = e.event_id; renderSupApprovals_(); });
+    act.appendChild(ok); act.appendChild(no);
+  }
+  tr.appendChild(act);
+  return tr;
+}
+
+function supaCall_(invoke, verb) {
+  invoke(TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      var r = JSON.parse(json);
+      if (!r.ok) { showToast('Not done: ' + (r.errors || []).join('; '), 'error'); }
+      else {
+        var n = (r.applied || []).length, skipped = (r.skipped || []).length;
+        showToast(r.pending ? r.message : verb + ' ' + n + (skipped ? ' · ' + skipped + ' skipped: ' + r.skipped.map(function(s) { return s.errors.join('; '); }).join(' | ') : ''),
+                  skipped ? 'error' : 'success');
+      }
+      loadSupApprovals_(document.getElementById('supa-period').value);
+    })
+    .withFailureHandler(function(err) { showToast('Error: ' + (err.message || String(err)), 'error'); loadSupApprovals_(document.getElementById('supa-period').value); }));
+}
+
+function wireSupplemental_() {
+  document.getElementById('sup-add-row').addEventListener('click', function() {
+    var max = (_sup.form && _sup.form.max_entries) || 50;
+    if (_sup.rows.length >= max) { showToast('At most ' + max + ' rows per submission', 'error'); return; }
+    var last = _sup.rows[_sup.rows.length - 1], r = supNewRow_();
+    if (last) { r.category = last.category; r.work_date = last.work_date; r.client_code = last.client_code; r.notes = last.notes; }
+    _sup.rows.push(r); renderSupForm_();
+  });
+  document.getElementById('sup-submit').addEventListener('click', submitSup_);
+  document.getElementById('sup-refresh').addEventListener('click', loadSupForm_);
+  document.getElementById('supa-period').addEventListener('change', function() { loadSupApprovals_(this.value); });
+  document.getElementById('supa-refresh').addEventListener('click', function() { loadSupApprovals_(document.getElementById('supa-period').value); });
+  document.getElementById('supa-approve-selected').addEventListener('click', function() {
+    var items = Object.keys(_supa.selected).map(function(id) { return { event_id: id, period_id: _supa.selected[id] }; });
+    if (!items.length) { showToast('Tick the entries to approve first', 'error'); return; }
+    supaCall_(function(r) { return r.portal_bulkApproveSupplementalHours(JSON.stringify(items)); }, 'Approved');
+  });
 }
 
 function exitPreview() {
