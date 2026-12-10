@@ -20,7 +20,10 @@
 //   - latest FACT row wins (sheet order — created_at may come back as a Date)
 //   - CONFIRMED counts only while its total_hours AND entries_hash still
 //     match today's lines; otherwise PENDING with changed_since_confirmed
-//   - DISPUTED stays DISPUTED until the person acts again
+//   - DISPUTED holds only while the disputed lines are unchanged; once the
+//     hours change (typically HR fixing what was disputed) it is PENDING
+//     again with changed_since_confirmed — the person must review the new
+//     lines. The old dispute note stays visible (dispute_notes, last_action).
 //   - a client is ready only if it has ≥1 person and ALL are CONFIRMED
 //   - client state: LOCKED (CEO/HR marked it sent — a SENT_TO_CLIENT row;
 //     the latest SENT_TO_CLIENT / UNLOCK_SENT row decides, CEO can unlock)
@@ -189,14 +192,14 @@ var TimesheetConfirmationEngine = (function () {
 
   function statusOf_(current, conf) {
     if (!conf) return { status: STATUS.PENDING, changed_since_confirmed: false, dispute_notes: '',
-                        acted_at: '', acted_by: '', on_behalf: false };
+                        acted_at: '', acted_by: '', on_behalf: false, last_action: '' };
     var matches = String(conf.entries_hash || '') === current.hash &&
                   round2_(conf.total_hours) === current.total;
     var action  = String(conf.action || '').trim();
     var base = { acted_at: isoOf_(conf.created_at), acted_by: String(conf.created_by || ''),
-                 on_behalf: truthy_(conf.confirmed_on_behalf) };
+                 on_behalf: truthy_(conf.confirmed_on_behalf), last_action: action };
     if (action === ACTIONS.DISPUTED) {
-      return Object.assign({ status: STATUS.DISPUTED, changed_since_confirmed: !matches,
+      return Object.assign({ status: matches ? STATUS.DISPUTED : STATUS.PENDING, changed_since_confirmed: !matches,
                              dispute_notes: String(conf.dispute_notes || '') }, base);
     }
     if (action === ACTIONS.CONFIRMED && matches) {
@@ -231,7 +234,7 @@ var TimesheetConfirmationEngine = (function () {
         total_hours: b.total, entries_hash: b.hash, lines: b.lines,
         status: st.status, changed_since_confirmed: st.changed_since_confirmed,
         dispute_notes: st.dispute_notes, acted_at: st.acted_at, acted_by: st.acted_by,
-        on_behalf: st.on_behalf, locked: lk.locked, sent_at: lk.sent_at
+        on_behalf: st.on_behalf, last_action: st.last_action, locked: lk.locked, sent_at: lk.sent_at
       });
       out.total_hours += b.total;
     });
@@ -264,7 +267,7 @@ var TimesheetConfirmationEngine = (function () {
         byClient[cc].push({ person_code: pc, name: names[pc] || pc, total_hours: b.total,
                             status: st.status, changed_since_confirmed: st.changed_since_confirmed,
                             dispute_notes: st.dispute_notes, acted_at: st.acted_at,
-                            acted_by: st.acted_by, on_behalf: st.on_behalf });
+                            acted_by: st.acted_by, on_behalf: st.on_behalf, last_action: st.last_action });
         pClients.push({ client_code: cc, status: st.status });
         if (st.status === STATUS.DISPUTED) worst = STATUS.DISPUTED;
         else if (st.status === STATUS.PENDING && worst !== STATUS.DISPUTED) worst = STATUS.PENDING;

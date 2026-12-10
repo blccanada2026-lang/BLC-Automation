@@ -303,7 +303,7 @@ function thSetupMinorFixJob_(tag) {
 //     (runWorkLogCorrectionTests() runs all 10 — exceeds 6 min on a slow DEV sheet)
 //   runQCFindingsPickerTests()   — suite  12   (~2 min, estimated)
 //
-// runV3HandlerTests() runs all 13 — only reliable on 30-min Workspace accounts.
+// runV3HandlerTests() runs all 14 — only reliable on 30-min Workspace accounts.
 // Any single suite: runV3Suite<N>() (N = 1–10, 12, 13). Any range from code:
 // runV3HandlerTests(startFrom, endAt).
 
@@ -406,16 +406,17 @@ function v3HandlerSuites_() {
     { name: '10 — QCReassignHandler',    fn: runQCReassignTests      },
     { name: '11 — WorkLogCorrectionHandler', fn: runWorkLogCorrectionTests },
     { name: '12 — QC Findings Picker',   fn: runQCFindingsPickerTests },
-    { name: '13 — SopUploadEngine',      fn: runSopUploadEngineTests }
+    { name: '13 — SopUploadEngine',      fn: runSopUploadEngineTests },
+    { name: '14 — TimesheetConfirmation', fn: runTimesheetConfirmationTests }   // closed-period block needs the 16th+
   ];
 }
 
 /**
  * Runs V3 handler suites startFrom..endAt (1-based, inclusive). With no
- * arguments runs all 13 — that exceeds the 6-minute limit on this account,
+ * arguments runs all 14 — that exceeds the 6-minute limit on this account,
  * so from the editor use the runV3Suite<N>() wrappers below instead.
  * @param {number=} startFrom  first suite number (default 1)
- * @param {number=} endAt      last suite number (default 13)
+ * @param {number=} endAt      last suite number (default 14)
  */
 function runV3HandlerTests(startFrom, endAt) {
   var all  = v3HandlerSuites_();
@@ -440,6 +441,7 @@ function runV3Suite9()  { runV3HandlerTests(9, 9);   }
 function runV3Suite10() { runV3HandlerTests(10, 10); }
 function runV3Suite12() { runV3HandlerTests(12, 12); }
 function runV3Suite13() { runV3HandlerTests(13, 13); }
+function runV3Suite14() { runV3HandlerTests(14, 14); }
 
 // ── Test artifact cleanup ──────────────────────────────────────
 //

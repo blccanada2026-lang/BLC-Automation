@@ -2034,10 +2034,10 @@ function renderTscClientCard_(d, c) {
 
   if (c.changed_since_confirmed) {
     card.appendChild(tscEl_('div', 'Your hours for this client changed after you last ' +
-      (c.status === 'DISPUTED' ? 'disputed' : 'confirmed') + ' — please review them again.', 'tsc-warn'));
+      (c.last_action === 'DISPUTED' ? 'disputed them' : 'confirmed them') + ' — please review them again.', 'tsc-warn'));
   }
-  if (c.status === 'DISPUTED' && c.dispute_notes) {
-    card.appendChild(tscEl_('div', 'Dispute: ' + c.dispute_notes, 'tsc-note'));
+  if (c.dispute_notes && (c.status === 'DISPUTED' || c.last_action === 'DISPUTED')) {
+    card.appendChild(tscEl_('div', (c.status === 'DISPUTED' ? 'Dispute: ' : 'Earlier dispute: ') + c.dispute_notes, 'tsc-note'));
   }
   if (c.acted_at && c.status !== 'PENDING') {
     card.appendChild(tscEl_('div', (c.status === 'CONFIRMED' ? 'Confirmed ' : 'Disputed ') + tscDate_(c.acted_at) +
@@ -2197,7 +2197,8 @@ function renderTstClient_(d, c) {
     var st = tscEl_('td'); st.appendChild(tscBadge_(p.status)); tr.appendChild(st);
     var notes = [];
     if (p.changed_since_confirmed) notes.push('Hours changed since last action');
-    if (p.status === 'DISPUTED' && p.dispute_notes) notes.push('Dispute: ' + p.dispute_notes);
+    if (p.dispute_notes && p.status === 'DISPUTED') notes.push('Dispute: ' + p.dispute_notes);
+    if (p.dispute_notes && p.status !== 'DISPUTED' && p.last_action === 'DISPUTED') notes.push('Earlier dispute: ' + p.dispute_notes);
     if (p.on_behalf && p.status !== 'PENDING') notes.push('By ' + p.acted_by + ' on behalf');
     if (p.status === 'PENDING' && _tst.lastReminder[p.person_code]) notes.push('Reminded ' + tscDate_(_tst.lastReminder[p.person_code]));
     tr.appendChild(tscEl_('td', notes.join(' · ')));

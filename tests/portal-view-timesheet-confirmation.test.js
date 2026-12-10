@@ -159,3 +159,12 @@ test('Unlock: shown only to CEO on a LOCKED client; asks for a reason first, the
   renderTsTracker_(locked);
   expect(buttons(ids['tst-body']).map(b => b.textContent)).toEqual(['📤 Mark as Sent']);
 });
+
+test('changed after a dispute: card asks to review again and keeps the earlier dispute note', () => {
+  renderTsConfirm_(timesheet({ clients: [Object.assign(timesheet().clients[0],
+    { status: 'PENDING', changed_since_confirmed: true, last_action: 'DISPUTED', dispute_notes: 'should be 2h' })] }));
+  const t = text(ids['tsc-body']);
+  expect(t).toContain('changed after you last disputed them');
+  expect(t).toContain('Earlier dispute: should be 2h');
+  expect(buttons(ids['tsc-body'])[0].style.display).not.toBe('none');   // Confirm offered again
+});

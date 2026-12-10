@@ -267,3 +267,13 @@ test('latest lock/unlock row decides: SENT → UNLOCK → not locked; SENT again
   store[CONF + '|2026-12'].push(row('SENT_TO_CLIENT'));
   expect(E().getConfirmationStatus('2026-12A').clients.find(c => c.client_code === 'TEST-CLIENT').state).toBe('LOCKED');
 });
+
+test('a dispute holds only while the disputed lines are unchanged; fixed hours → PENDING again, note kept', () => {
+  const h = E().getDesignerTimesheet('DS1', '2026-12A').clients[0].entries_hash;
+  store[CONF + '|2026-12'].push(conf('DS1', 'TEST-CLIENT', 'DISPUTED', 6, h, { dispute_notes: 'BLC-90002 should be 2h' }));
+  expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0].status).toBe('DISPUTED');
+  store['FACT_WORK_LOGS|2026-12'].push(wl('BLC-90002', 'DS1', '2026-12-05', 1, { event_type: 'WORK_LOG_AMENDED' }));  // HR fixes it
+  expect(E().getDesignerTimesheet('DS1', '2026-12A').clients[0]).toMatchObject({ status: 'PENDING', changed_since_confirmed: true,
+    last_action: 'DISPUTED', dispute_notes: 'BLC-90002 should be 2h', total_hours: 7 });
+  expect(E().getPendingConfirmations('2026-12A').map(p => p.person_code)).toContain('DS1');
+});
