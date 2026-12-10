@@ -148,10 +148,9 @@ describe('SUPPLEMENTAL_HOURS_SUBMIT', () => {
     expect(submit(PM, [entry()], 'Q2').success).toBe(true);
   });
 
-  test('person already calculated this month (not locked) is rejected — hours would go unpaid', () => {
+  test('person already calculated this month (not locked) can still get hours — paid by a re-run', () => {
     ledger('2026-12', { event_type: 'PAYROLL_CALCULATED', person_code: 'DS1' });
-    expect(submit(PM, [entry()]).errors[0]).toMatch(/DS1 in 2026-12 has already been calculated/);
-    expect(submit(PM, [entry({ person_code: 'QC1' })], 'Q2').success).toBe(true);
+    expect(submit(PM, [entry()]).success).toBe(true);
   });
 });
 
@@ -208,12 +207,9 @@ describe('SUPPLEMENTAL_HOURS_DECISION + engine', () => {
     expect(rows().filter(x => x.ref_event_id)).toHaveLength(2);
   });
 
-  test('locked month blocks decisions; calculated person blocks approval but not rejection', () => {
+  test('locked month blocks decisions; a calculated (unlocked) person can still be approved', () => {
     ledger('2026-12', { event_type: 'PAYROLL_CALCULATED', person_code: 'DS1' });
-    const r = decide(HR, 'APPROVED', [ids[0], ids[1]]);
-    expect(r.applied).toEqual([ids[1]]);
-    expect(r.skipped[0].errors[0]).toMatch(/already been calculated/);
-    expect(decide(HR, 'REJECTED', [ids[0]], 'D2').success).toBe(true);
+    expect(decide(HR, 'APPROVED', [ids[0]]).applied).toEqual([ids[0]]);
     store[L + '|2026-12'].push({ period_id: '2026-12', event_type: 'PAYROLL_PERIOD_LOCKED', timestamp: '2026-12-09T00:00:00Z' });
     expect(decide(HR, 'REJECTED', [ids[2]], 'D3').errors[0]).toMatch(/locked/);
   });

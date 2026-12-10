@@ -18,9 +18,8 @@
 // reads on its own.
 //
 // RBAC: SUPPLEMENTAL_HOURS_APPROVE first (R3) — CEO + HR_ACCOUNTING only.
-// Per item, an entry that is not pending, belongs to the approver, sits in a
-// locked month, or (for APPROVED) whose person is already paid this month is
-// skipped with a reason; the rest are applied. Nothing valid → success:false.
+// Per item, an entry that is not pending, belongs to the approver, or sits
+// in a locked month is skipped with a reason; the rest are applied. Nothing valid → success:false.
 // ============================================================
 
 var SupplementalHoursApprovalHandler = (function () {

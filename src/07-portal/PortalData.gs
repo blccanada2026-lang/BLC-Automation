@@ -379,6 +379,9 @@ var PortalData = (function () {
       // tracker uses canGenerateTimesheet (same gate as the server side).
       canConfirmTimesheet:  RBAC.hasPermission(actor, RBAC.ACTIONS.TIMESHEET_CONFIRM),
       canUnlockTimesheet:   RBAC.hasPermission(actor, RBAC.ACTIONS.TIMESHEET_UNLOCK_SENT),  // CEO only
+      // Priority 2 (2026-12-10): supplemental hours
+      canSubmitSupplemental:  RBAC.hasPermission(actor, RBAC.ACTIONS.SUPPLEMENTAL_HOURS_SUBMIT),   // TL/PM/CEO/HR
+      canApproveSupplemental: RBAC.hasPermission(actor, RBAC.ACTIONS.SUPPLEMENTAL_HOURS_APPROVE),  // CEO/HR
       // Payout Statement preview, CEO/HR_ACCOUNTING only — RBAC matrix
       // already gates PAYROLL_PREVIEW to CEO/SYSTEM/HR_ACCOUNTING (no
       // matrix change needed, see design spec §6).

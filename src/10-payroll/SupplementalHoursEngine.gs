@@ -20,10 +20,10 @@
 // APPROVED hours count (decision 10).
 //
 // LATE HOURS: a LOCKED payroll month rejects new entries and decisions
-// (decision 9 — CEO unlocks first). A person whose payroll is already
-// CALCULATED this month (not yet locked) is also rejected, because a
-// re-run skips people who already have a row — the hours would be
-// silently unpaid.
+// (decision 9 — CEO unlocks first). Before the lock, hours approved after
+// a payroll run are still paid: supplemental pay is its own
+// PAYROLL_SUPPLEMENTAL ledger row keyed per approved entry (Raj
+// 2026-12-10), so a re-run pays only the newly approved entries.
 //
 // Public API:
 //   CATEGORIES, STATUS, periodOf(workDate)
@@ -281,6 +281,30 @@ var SupplementalHoursEngine = (function () {
     return false;
   }
 
+  /** Active clients for the form's client dropdown: [{ client_code, client_name }]. */
+  function getActiveClients() {
+    var rows;
+    try { rows = DAL.readAll(Config.TABLES.DIM_CLIENT_MASTER, { callerModule: MODULE }); }
+    catch (e) { if (e.code === 'SHEET_NOT_FOUND') return []; throw e; }
+    var seen = {}, out = [];
+    rows.forEach(function (r) {
+      var cc = up_(r.client_code), a = up_(r.active);
+      if (!cc || seen[cc] || !(a === '' || truthy_(r.active))) return;
+      seen[cc] = true;
+      out.push({ client_code: cc, client_name: String(r.client_name || cc) });
+    });
+    return out.sort(function (x, y) { return x.client_code < y.client_code ? -1 : 1; });
+  }
+
+  /** Entries this person submitted, this month and last (TL's "my submissions" list). */
+  function getSubmittedBy(submitterCode, now) {
+    var me = up_(submitterCode), cur = todayIso_(now).substring(0, 7), out = [];
+    [cur, prevPeriod_(cur)].forEach(function (p) {
+      getEntries(p).forEach(function (e) { if (e.submitted_by === me) out.push(e); });
+    });
+    return out;
+  }
+
   /**
    * Business validation of one submission (shape is ValidationEngine's job).
    * @param {{ person_code, category, hours, work_date, client_code?, billable?, notes? }} sub
@@ -311,8 +335,6 @@ var SupplementalHoursEngine = (function () {
       var st = stateCache ? (stateCache[periodId] = stateCache[periodId] || PayrollPeriodState.getState(periodId))
                           : PayrollPeriodState.getState(periodId);
       if (st.lock.locked) errors.push('Payroll for ' + periodId + ' is locked — the CEO must unlock it before hours can be added');
-      else if (st.calculated[person]) errors.push('Payroll for ' + person + ' in ' + periodId + ' has already been calculated — ' +
-                                                  'these hours would not be paid. Ask the CEO/HR before adding them.');
     }
 
     return {
@@ -338,10 +360,6 @@ var SupplementalHoursEngine = (function () {
     if (errors.length === 0) {
       var st = state || PayrollPeriodState.getState(entry.period_id);
       if (st.lock.locked) errors.push('Payroll for ' + entry.period_id + ' is locked — the CEO must unlock it first');
-      else if (decision === STATUS.APPROVED && st.calculated[entry.person_code]) {
-        errors.push('Payroll for ' + entry.person_code + ' in ' + entry.period_id + ' has already been calculated — ' +
-                    'approving now would leave these hours unpaid');
-      }
     }
     return { valid: errors.length === 0, errors: errors };
   }
@@ -354,6 +372,7 @@ var SupplementalHoursEngine = (function () {
     getApprovedHours: getApprovedHours, getApprovedHoursByPerson: getApprovedHoursByPerson,
     getSupplementalDashboard: getSupplementalDashboard,
     getTeamCodes: getTeamCodes, getSubmittablePeople: getSubmittablePeople, canSubmitFor: canSubmitFor,
+    getActiveClients: getActiveClients, getSubmittedBy: getSubmittedBy,
     validateSubmission: validateSubmission, validateDecision: validateDecision
   };
 
