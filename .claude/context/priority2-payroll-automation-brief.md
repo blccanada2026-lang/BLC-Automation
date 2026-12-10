@@ -166,3 +166,32 @@ Both CEO and HR receive the paystub summary email (already goes to HR via `resol
 5. Pre-payroll gate is a warning, not a hard block — CEO can forceRun
 6. HR_ACCOUNTING gets PAYROLL_RUN and APPROVE_ALL_PAYROLL (CTO-approved RBAC expansion)
 7. PAYROLL_COMMIT and BONUS_COMMIT stay CEO-only
+8. Supplemental rate = `hours × pay_design` in INR. ALL staff rates are INR. No FX conversion for supplemental pay.
+9. Late supplemental hours for a locked period: REJECT at submission. CEO must unlock the period first.
+10. forceRun overrides the timesheet confirmation gate ONLY. Supplemental hours must be APPROVED to enter payroll calc — pending/unapproved never included.
+11. TL team scope for supplemental submissions: use `supervisor_code` from DIM_STAFF_ROSTER. TL can submit only for staff whose `supervisor_code = TL's person_code`.
+
+---
+
+## CRITICAL — Currency Architecture
+**ALL payroll is INR. No exceptions.**
+- Every designer's `pay_design` and `pay_qc` in DIM_STAFF_ROSTER is INR
+- Supplemental pay = `hours × pay_design` in INR — NO currency conversion
+- The existing `toInr_()` / `fxCache` path in PayrollEngine is legacy from when some supervisors had CAD rates. All current staff are INR.
+- Do NOT add any FX conversion logic to supplemental hours code
+- INR → CAD conversion happens ONLY at the REPORTING layer (CEO dashboard, FCF) — never in payroll
+
+---
+
+## Architecture Note — Payroll Validation Layer (future)
+A separate PayrollReconciliationEngine (CFO-style automated check) will be built as a post-payroll validation step. It will:
+- Cross-check payroll hours against confirmed timesheets
+- Verify supplemental hours totals match approved entries
+- Flag anomalies (unusual hour counts, missing confirmations, rate changes)
+- Run automatically after every payroll run, before CEO/HR final approval
+- This is a FUTURE addition (not part of this P2 build) — noted here for architecture planning
+
+---
+
+## Architecture Note — FCF / CEO Dashboard (Priority 6)
+The Free Cash Flow dashboard converts INR payroll totals to CAD at DISPLAY TIME using DIM_FX_RATES. The FX rate is never stored in payroll rows — applied at render time so the dashboard always reflects the latest rate. This is a reporting concern, not a payroll concern. Separate module in src/11-reporting/ or a new src/14-reporting-dashboard/.
