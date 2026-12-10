@@ -175,7 +175,7 @@ var RBAC = (function () {
     PAYROLL_COMMIT:      'PAYROLL_COMMIT',      // Write PAYROLL_CALCULATED rows — CEO/SYSTEM only
     BONUS_PREVIEW:       'BONUS_PREVIEW',       // Compute/preview supervisor bonus without committing
     BONUS_COMMIT:        'BONUS_COMMIT',        // Write PAYROLL_BONUS_SUPERVISOR rows — CEO/SYSTEM only
-    APPROVE_ALL_PAYROLL: 'APPROVE_ALL_PAYROLL', // Final payroll sign-off (PAYROLL_PROCESSED) — CEO/SYSTEM only
+    APPROVE_ALL_PAYROLL: 'APPROVE_ALL_PAYROLL', // Final payroll sign-off (PAYROLL_PROCESSED) — CEO/SYSTEM + HR_ACCOUNTING (P2)
     TIMESHEET_GENERATE:  'TIMESHEET_GENERATE',  // Generate client/payroll timesheets
     // Priority 1 (2026-12-09, CTO-approved): confirm/dispute work-log hours
     // per semi-monthly period + client before the client timesheet is sent.
@@ -668,14 +668,12 @@ var RBAC = (function () {
     // (incl. bank details, portal links, Preview-As, rating/feedback sends).
     // PAYROLL_COMMIT, BONUS_COMMIT and PAYROLL_PERIOD_UNLOCK stay CEO-only;
     // runBonusRun() checks BONUS_COMMIT, so HR cannot commit the bonus.
-    // Original Phase B1 note follows.
-    // Payroll automation role (Phase B1). PREPARE + REVIEW only —
-    // dry-run previews, send paystub emails, generate reports. No
-    // commit authority: PAYROLL_COMMIT/BONUS_COMMIT/APPROVE_ALL_PAYROLL
-    // stay false here, and enforceFinancialAccess() (a second, separate
-    // gate) independently rejects her on those actions even if a future
-    // change to this row got it wrong — see PAYROLL_AUTOMATION_
-    // ARCHITECTURE.md §2 for the recorded business decision.
+    // Current state: PREPARE + REVIEW (previews, paystub emails, reports)
+    // plus RUN + FINAL APPROVAL (PAYROLL_RUN, APPROVE_ALL_PAYROLL — P2).
+    // PAYROLL_COMMIT and BONUS_COMMIT stay false here (CEO/SYSTEM-only),
+    // and enforceFinancialAccess() (a second, separate gate) independently
+    // rejects HR on them even if a future change to this row got it wrong.
+    // Phase B1 business decision: PAYROLL_AUTOMATION_ARCHITECTURE.md §2.
     HR_ACCOUNTING: {
       JOB_CREATE:      false,
       JOB_ALLOCATE:    false,
@@ -1220,6 +1218,20 @@ var RBAC = (function () {
   }
 
   /**
+   * Scope for one action — ACTION_SCOPES override if the action has one,
+   * else the role's general scope. Aliases resolved (QC_REVIEWER → QC).
+   * @param {Object} actor   resolver-produced actor
+   * @param {string} action  RBAC.ACTIONS value
+   * @returns {string}  a SCOPES value
+   */
+  function getActionScope(actor, action) {
+    var role = resolveRole_(actor && actor.role);
+    var map  = ACTION_SCOPES[resolveAction_(action)];
+    if (map) return map[role] || map._default;
+    return ROLE_SCOPES[role] || SCOPES.SELF;
+  }
+
+  /**
    * Enforces permission for an actor object. Throws RBACError on failure.
    * THIS IS THE FUNCTION TO USE IN HANDLERS — always as the first call.
    *
@@ -1235,20 +1247,6 @@ var RBAC = (function () {
    *     // ... rest of handler
    *   }
    */
-  /**
-   * Scope for one action — ACTION_SCOPES override if the action has one,
-   * else the role's general scope. Aliases resolved (QC_REVIEWER → QC).
-   * @param {Object} actor   resolver-produced actor
-   * @param {string} action  RBAC.ACTIONS value
-   * @returns {string}  a SCOPES value
-   */
-  function getActionScope(actor, action) {
-    var role = resolveRole_(actor && actor.role);
-    var map  = ACTION_SCOPES[resolveAction_(action)];
-    if (map) return map[role] || map._default;
-    return ROLE_SCOPES[role] || SCOPES.SELF;
-  }
-
   function enforcePermission(actor, action) {
     // Validate actor structure and _rbacResolved flag first.
     // assertActorExists_ emits a denied log and throws if invalid.
