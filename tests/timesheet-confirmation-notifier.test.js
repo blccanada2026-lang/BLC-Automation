@@ -144,3 +144,14 @@ test('email escapes names (no HTML injection from roster / client names)', () =>
   expect(m.htmlBody).not.toContain('<script>');
   expect(m.htmlBody).toContain('&lt;b&gt;x&lt;/b&gt;');
 });
+
+test('mail quota exhausted mid-run: stops, records only what was sent; next run sends the rest', () => {
+  let quota = 1;
+  MailApp.getRemainingDailyQuota = () => quota;
+  MailApp.sendEmail = (m) => { mails.push(m); quota--; };
+  const r = N().runScheduled({ now: at(16) });
+  expect(r).toMatchObject({ sent: ['DS1'], partial: true });
+  expect(reminderRows().map(x => x.person_code)).toEqual(['DS1']);
+  quota = 100;
+  expect(N().runScheduled({ now: at(17) }).sent).toEqual(['QC1']);
+});

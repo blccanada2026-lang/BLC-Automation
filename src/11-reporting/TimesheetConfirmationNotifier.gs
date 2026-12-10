@@ -181,6 +181,14 @@ var TimesheetConfirmationNotifier = (function () {
         link = base;   // test sends never carry someone else's personal token
       }
       var mail = buildEmail(stage, who, label, clients, link);
+      // Daily email quota (100 recipients on a consumer account, 1500 on
+      // Workspace). Stop cleanly: unsent people are not recorded, so the
+      // next daily run picks them up.
+      if (typeof MailApp.getRemainingDailyQuota === 'function' && MailApp.getRemainingDailyQuota() < 1) {
+        Logger.warn('TS_CONFIRM_NOTIFY_MAIL_QUOTA', { module: MODULE, stage: stage, sent: res.sent.length, remaining: pending.length - i });
+        res.partial = true;
+        break;
+      }
       try {
         MailApp.sendEmail({ to: opts.testEmail || who.email,
                             subject: (opts.testEmail ? '[TEST ' + p.person_code + '] ' : '') + mail.subject,
