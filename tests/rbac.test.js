@@ -45,19 +45,24 @@ describe('RBAC.PERMISSION_MATRIX — HR_ACCOUNTING role', () => {
     expect(RBAC.canPerform('HR_ACCOUNTING', 'REPORT_GENERATE')).toBe(true);
   });
 
-  test('cannot perform PAYROLL_COMMIT, BONUS_COMMIT, APPROVE_ALL_PAYROLL', () => {
+  test('cannot perform PAYROLL_COMMIT, BONUS_COMMIT, PAYROLL_PERIOD_UNLOCK (stay CEO-only, P2 decision 7)', () => {
     expect(RBAC.canPerform('HR_ACCOUNTING', 'PAYROLL_COMMIT')).toBe(false);
     expect(RBAC.canPerform('HR_ACCOUNTING', 'BONUS_COMMIT')).toBe(false);
-    expect(RBAC.canPerform('HR_ACCOUNTING', 'APPROVE_ALL_PAYROLL')).toBe(false);
+    expect(RBAC.canPerform('HR_ACCOUNTING', 'PAYROLL_PERIOD_UNLOCK')).toBe(false);
   });
 
-  test('cannot perform PAYROLL_RUN — the existing, still-fused commit-shaped action stays CEO/SYSTEM-only', () => {
-    // Left false deliberately: runPayrollRun()/runBonusRun()/approveAllPayroll()
-    // are not touched in Phase B1 and still gate on PAYROLL_RUN internally.
-    // Granting this here would show her portal buttons that then fail on
-    // enforceFinancialAccess() — exactly the "looks broken" risk flagged
-    // in Investigation 4 §4.5, item 1.
-    expect(RBAC.canPerform('HR_ACCOUNTING', 'PAYROLL_RUN')).toBe(false);
+  test('P2 (CTO 2026-12-10): CAN perform PAYROLL_RUN and APPROVE_ALL_PAYROLL', () => {
+    // Was false in Phase B1. runPayrollRun()/approveAllPayroll() now pass
+    // their action to enforceFinancialAccess(), and runBonusRun() also
+    // requires BONUS_COMMIT, so HR can run + approve but not commit bonus.
+    expect(RBAC.canPerform('HR_ACCOUNTING', 'PAYROLL_RUN')).toBe(true);
+    expect(RBAC.canPerform('HR_ACCOUNTING', 'APPROVE_ALL_PAYROLL')).toBe(true);
+  });
+
+  test('PAYROLL_PERIOD_UNLOCK: CEO only (not SYSTEM, ADMIN, PM)', () => {
+    expect(RBAC.canPerform('CEO', 'PAYROLL_PERIOD_UNLOCK')).toBe(true);
+    ['SYSTEM', 'ADMIN', 'PM', 'TEAM_LEAD', 'DESIGNER'].forEach(r =>
+      expect(RBAC.canPerform(r, 'PAYROLL_PERIOD_UNLOCK')).toBe(false));
   });
 
   test('cannot perform job-lifecycle, work-log, QC, queue, admin, client, rating, or SOP actions', () => {
@@ -193,14 +198,20 @@ describe('RBAC.enforceFinancialAccess(actor, action) — action-aware', () => {
     expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.REPORT_GENERATE)).not.toThrow();
   });
 
-  test('HR_ACCOUNTING is rejected for PAYROLL_COMMIT, BONUS_COMMIT, APPROVE_ALL_PAYROLL — specific denial reason, not just any throw', () => {
+  test('HR_ACCOUNTING is rejected for PAYROLL_COMMIT, BONUS_COMMIT, PAYROLL_PERIOD_UNLOCK — specific denial reason, not just any throw', () => {
     var actor = resolveHrActor();
     expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_COMMIT))
       .toThrow(/FINANCIAL_ACCESS_DENIED/);
     expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.BONUS_COMMIT))
       .toThrow(/FINANCIAL_ACCESS_DENIED/);
-    expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL))
+    expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_PERIOD_UNLOCK))
       .toThrow(/FINANCIAL_ACCESS_DENIED/);
+  });
+
+  test('P2: HR_ACCOUNTING passes for PAYROLL_RUN and APPROVE_ALL_PAYROLL', () => {
+    var actor = resolveHrActor();
+    expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_RUN)).not.toThrow();
+    expect(() => RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL)).not.toThrow();
   });
 
   test('HR_ACCOUNTING is rejected when called with no action at all — the safe backward-compatible default', () => {

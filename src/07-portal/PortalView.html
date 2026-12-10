@@ -545,6 +545,7 @@
         <button class="btn-danger btn-sm" id="btn-rebuild-views" style="display:none">🔧 Rebuild Views</button>
         <button class="btn-muted btn-sm" id="btn-refresh-dashboard" style="display:none">🔄 Refresh Dashboard</button>
         <button class="btn-success btn-sm" id="btn-approve-payroll" style="display:none">✓ Approve Payroll</button>
+        <button class="btn-muted btn-sm" id="btn-unlock-payroll" style="display:none" title="CEO only — re-open a locked payroll month">🔓 Unlock Payroll</button>
         <label id="lbl-test-mode" style="display:none;align-items:center;gap:6px;font-size:12px;color:#b45309;font-weight:600;cursor:pointer;">
           <input type="checkbox" id="chk-test-mode"> TEST MODE (sends to BLC Gmail)
         </label>
@@ -1519,6 +1520,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('btn-rebuild-views').addEventListener('click',       rebuildViews);
   document.getElementById('btn-refresh-dashboard').addEventListener('click',   refreshDashboard);
   document.getElementById('btn-approve-payroll').addEventListener('click',   approveAllPayroll);
+  document.getElementById('btn-unlock-payroll').addEventListener('click',    unlockPayrollPeriod_);
   document.getElementById('btn-staff-panel').addEventListener('click',       toggleStaffPanel);
   document.getElementById('btn-onboard-staff').addEventListener('click',     openOnboardStaff);
   document.getElementById('btn-submit-onboard-staff').addEventListener('click', submitOnboardStaff);
@@ -1635,22 +1637,23 @@ function onDataLoaded(jsonStr) {
   if (_data.perms.canPreviewPayoutStatement) document.getElementById('btn-preview-payout-statement').style.display = 'inline-block';
 
   // Leader dashboard payroll action buttons
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-send-briefing').style.display  = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-send-briefing').style.display  = 'inline-block';
   if (_data.perms.canRunPayroll)     document.getElementById('btn-send-feedback').style.display   = 'inline-block';
   if (_data.perms.canRunPayroll)     document.getElementById('btn-send-ratings').style.display    = 'inline-block';
   if (_data.perms.canRunBilling)      document.getElementById('btn-run-billing').style.display            = 'inline-block';
   if (_data.perms.canRunPayroll)     document.getElementById('btn-run-payroll').style.display            = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-run-bonus').style.display              = 'inline-block';
+  if (_data.perms.canRunBonus)       document.getElementById('btn-run-bonus').style.display              = 'inline-block';   // P2: CEO only (BONUS_COMMIT)
   if (_data.perms.canRunPayroll)     document.getElementById('btn-send-test-paystub').style.display     = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-run-quarterly-bonus').style.display   = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-run-annual-bonus').style.display      = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-quarterly-readiness').style.display   = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-rebuild-views').style.display          = 'inline-block';
-  if (_data.perms.canRunPayroll)     document.getElementById('btn-refresh-dashboard').style.display      = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-run-quarterly-bonus').style.display   = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-run-annual-bonus').style.display      = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-quarterly-readiness').style.display   = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-rebuild-views').style.display          = 'inline-block';
+  if (_data.perms.canRunCeoFinancial) document.getElementById('btn-refresh-dashboard').style.display      = 'inline-block';
   if (_data.perms.canRunPayroll)     document.getElementById('lbl-test-mode').style.display       = 'flex';
   if (_data.perms.canApprovePayroll) document.getElementById('btn-approve-payroll').style.display = 'inline-block';
+  if (_data.perms.canUnlockPayroll)  loadLockedPayrollPeriods_();   // P2: button only when a month is locked
   if (_data.perms.isLeader)          document.getElementById('dash-feedback-panel').style.display = 'block';
-  if (_data.perms.canRunPayroll)     { document.getElementById('dash-ratings-status-panel').style.display = 'block'; loadRatingsStatus(); }
+  if (_data.perms.canRunCeoFinancial) { document.getElementById('dash-ratings-status-panel').style.display = 'block'; loadRatingsStatus(); }
 
   // canSaveSop: derived from role — avoids touching PortalData.gs (PR 4)
   _data.perms.canSaveSop = (['DESIGNER', 'TEAM_LEAD', 'QC', 'PM', 'CEO'].indexOf(actor.role) !== -1);
@@ -1938,7 +1941,7 @@ function renderPortal_(data) {
                  'btn-send-test-paystub',
                  'btn-run-quarterly-bonus','btn-run-annual-bonus','btn-quarterly-readiness','btn-rebuild-views',
                  'btn-refresh-dashboard',
-                 'btn-approve-payroll','lbl-test-mode'];
+                 'btn-approve-payroll','btn-unlock-payroll','lbl-test-mode'];
   allBtns.forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.style.display = 'none';
@@ -5497,22 +5500,73 @@ function runPayrollRun() {
     msg += '\n\nThis will calculate design + QC pay for all staff and send each a payout statement email to confirm.';
     if (!confirm(msg)) return;
 
-    showLoading(true);
-    TOKEN_RUN
-      .withSuccessHandler(function(json) {
-        showLoading(false);
-        try {
-          var result = JSON.parse(json);
-          showToast('Payroll run complete: ' + result.processed + ' staff processed.', 'success');
-          loadLeaderDashboard();
-        } catch(e) { showToast('Payroll run complete.', 'success'); }
-      })
-      .withFailureHandler(function(err) {
-        showLoading(false);
-        showToast('Payroll run error: ' + (err.message || String(err)), 'error');
-      })
-      .portal_runPayrollRun(periodId);
+    sendPayrollRun_(periodId, false);
   });
+}
+
+// P2: first call without forceRun. If timesheets aren't all confirmed the
+// server writes nothing and returns { blocked, unconfirmed } — show who and
+// why, and only on "Run anyway" call again with forceRun (logged server-side).
+function sendPayrollRun_(periodId, forceRun) {
+  showLoading(true);
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      showLoading(false);
+      var result;
+      try { result = JSON.parse(json); } catch(e) { showToast('Payroll run complete.', 'success'); return; }
+      if (result.blocked) {
+        var list = (result.unconfirmed || []).slice(0, 15).map(function(u) {
+          return '• ' + u.person_code + ' ' + u.name + ' — ' + u.issues.join('; ');
+        }).join('\n');
+        var more = (result.unconfirmed || []).length > 15 ? '\n…and ' + (result.unconfirmed.length - 15) + ' more' : '';
+        var msg = 'Timesheets are not all confirmed for ' + result.period_id + ' (' + result.unconfirmed.length + ' people):\n\n' +
+                  list + more + '\n\nNothing has been run. Run payroll anyway?\n(Only approved supplemental hours are ever included.)';
+        if (confirm(msg)) sendPayrollRun_(periodId, true);
+        return;
+      }
+      var supp = (result.supplemental || []).length;
+      showToast('Payroll run complete: ' + result.processed + ' staff processed' +
+                (supp ? ', supplemental pay for ' + supp : '') + (result.forced ? ' (run anyway)' : '') + '.', 'success');
+      loadLeaderDashboard();
+    })
+    .withFailureHandler(function(err) {
+      showLoading(false);
+      showToast('Payroll run error: ' + (err.message || String(err)), 'error');
+    })
+    .portal_runPayrollRun(periodId, forceRun === true);
+}
+
+// P2: CEO-only unlock of a locked payroll month.
+var _lockedPayroll = [];
+function loadLockedPayrollPeriods_() {
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      try { _lockedPayroll = JSON.parse(json) || []; } catch(e) { _lockedPayroll = []; }
+      document.getElementById('btn-unlock-payroll').style.display = _lockedPayroll.length ? 'inline-block' : 'none';
+    })
+    .withFailureHandler(function() { document.getElementById('btn-unlock-payroll').style.display = 'none'; })
+    .portal_getLockedPayrollPeriods();
+}
+function unlockPayrollPeriod_() {
+  if (!_lockedPayroll.length) return;
+  var periodId = window.prompt('Locked payroll months: ' + _lockedPayroll.map(function(l) { return l.period_id; }).join(', ') +
+                               '\n\nUnlock which month (YYYY-MM)?', _lockedPayroll[0].period_id);
+  if (periodId === null) return;
+  periodId = periodId.trim();
+  if (!/^\d{4}-\d{2}$/.test(periodId)) { showToast('Invalid period — use YYYY-MM.', 'error'); return; }
+  var reason = window.prompt('Reason for unlocking ' + periodId + ' (recorded):', '');
+  if (reason === null) return;
+  if (!confirm('Unlock payroll for ' + periodId + '?\n\nRuns, supplemental hours and approvals become possible again until it is approved (and locked) again.')) return;
+  showLoading(true);
+  TOKEN_RUN
+    .withSuccessHandler(function(json) {
+      showLoading(false);
+      var r = JSON.parse(json);
+      showToast(r.message, r.ok ? 'success' : 'error');
+      loadLockedPayrollPeriods_();
+    })
+    .withFailureHandler(function(err) { showLoading(false); showToast('Unlock error: ' + (err.message || String(err)), 'error'); })
+    .portal_unlockPayrollPeriod(periodId, reason.trim());
 }
 
 function runBonusRun() {
@@ -5802,14 +5856,18 @@ function approveAllPayroll() {
   var periodId = window.prompt('Period to approve (YYYY-MM), blank = current period:', '');
   if (periodId === null) return; // cancelled
   if (!isValidPeriodId_(periodId)) { showToast('Invalid period — use YYYY-MM (e.g. 2026-08), or leave blank for the current period.', 'error'); return; }
-  if (!confirm('Approve all CONFIRMED payroll for ' + (periodId || 'the current period') + '?\n\nThis marks all confirmed records as PROCESSED. This cannot be undone.')) return;
+  if (!confirm('Approve all CONFIRMED payroll for ' + (periodId || 'the current period') + '?\n\nThis marks all confirmed records as PROCESSED and, once everyone is processed, LOCKS the month (only the CEO can unlock). This cannot be undone.')) return;
   showLoading(true);
   TOKEN_RUN
     .withSuccessHandler(function(json) {
       showLoading(false);
       try {
         var result = JSON.parse(json);
-        showToast(result.processed + ' payroll records approved.', 'success');
+        var aw = result.awaiting_confirmation || [];
+        showToast(result.processed + ' payroll records approved.' +
+                  (result.locked ? ' ' + result.period_id + ' is now locked.' :
+                   aw.length ? ' Not locked — waiting for ' + aw.length + ' to confirm: ' + aw.join(', ') + '.' : ''), 'success');
+        if (_data && _data.perms && _data.perms.canUnlockPayroll) loadLockedPayrollPeriods_();
         loadLeaderDashboard();
       } catch(e) { showToast('Payroll approved.', 'success'); }
     })

@@ -46,8 +46,8 @@ var PayrollPeriodState = (function () {
       var t = String(rows[i].event_type || '').trim();
       if (t !== EVENTS.LOCKED && t !== EVENTS.UNLOCKED) continue;
       if (String(rows[i].period_id || '') !== periodId) continue;
-      // Sheet order is append order; ISO timestamps break ties if a sort ever happens.
-      if (!latest || isoOf_(rows[i].timestamp) >= isoOf_(latest.timestamp)) latest = rows[i];
+      // Sheet order is append order — the last lock/unlock row wins.
+      latest = rows[i];
     }
     if (!latest || String(latest.event_type).trim() !== EVENTS.LOCKED) {
       return { locked: false, at: latest ? isoOf_(latest.timestamp) : '', by: latest ? String(latest.actor_code || '') : '',

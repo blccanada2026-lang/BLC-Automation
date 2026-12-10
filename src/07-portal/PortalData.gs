@@ -365,7 +365,15 @@ var PortalData = (function () {
       // permission change to an existing one) doesn't need a matching
       // edit here — same pattern as every other flag in this object.
       canRunPayroll:     RBAC.hasPermission(actor, RBAC.ACTIONS.PAYROLL_RUN),
-      canApprovePayroll: RBAC.hasPermission(actor, RBAC.ACTIONS.PAYROLL_RUN),
+      canApprovePayroll: RBAC.hasPermission(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL),   // P2: CEO + HR
+      canRunBonus:       RBAC.hasPermission(actor, RBAC.ACTIONS.BONUS_COMMIT),          // P2: CEO only (decision 7)
+      // P2: HR now has PAYROLL_RUN, but these buttons' server paths also call
+      // enforceFinancialAccess(actor) with NO action (CEO/SYSTEM only):
+      // daily briefing, quarterly/annual bonus, readiness, rebuild views,
+      // refresh dashboard, ratings-status panel. Same rule here so HR never
+      // sees a button that then fails.
+      canRunCeoFinancial: RBAC.hasPermission(actor, RBAC.ACTIONS.PAYROLL_RUN) && RBAC.hasFinancialAccess(actor),
+      canUnlockPayroll:  RBAC.hasPermission(actor, RBAC.ACTIONS.PAYROLL_PERIOD_UNLOCK), // P2: CEO only
       canManageStaff:    RBAC.hasPermission(actor, RBAC.ACTIONS.ADMIN_CONFIG),
       // RBAC audit finding, 2026-08-05: "Run Billing" was wired to
       // canRunPayroll — PM has BILLING_RUN:true but PAYROLL_RUN:false in
@@ -421,8 +429,9 @@ var PortalData = (function () {
       });
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
+        var et = String(r.event_type || '').trim();
         if (String(r.person_code || '').trim()  === actor.personCode &&
-            String(r.event_type  || '').trim()  === 'PAYROLL_CALCULATED' &&
+            (et === 'PAYROLL_CALCULATED' || et === 'PAYROLL_SUPPLEMENTAL') &&   // P2: supplemental-only staff confirm too
             String(r.status      || '').trim()  === 'PENDING_CONFIRMATION' &&
             String(r.period_id   || '').trim()  === periodId) {
           return true;

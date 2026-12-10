@@ -789,15 +789,18 @@ function portal_runBillingRun(ptoken, periodId) {
 // ============================================================
 
 /**
- * Triggers the base pay (design + QC) run for the given period.
- * CEO only.
+ * Triggers the base pay (design + QC) + approved supplemental run for the
+ * given period. CEO + HR_ACCOUNTING (P2).
  *
  * @param {string} periodId  e.g. '2026-04' (pass '' for current period)
+ * @param {boolean=} forceRun  P2: run even though some timesheets aren't
+ *   confirmed — sent only after the user answers "Run anyway?" to a
+ *   { blocked: true, unconfirmed } result. Logged by PayrollEngine.
  * @returns {string}  JSON run result
  */
-function portal_runPayrollRun(ptoken, periodId) {
+function portal_runPayrollRun(ptoken, periodId, forceRun) {
   var email  = PortalAuth.resolveEmail(ptoken);
-  var result = PayrollEngine.runPayrollRun(email, { periodId: periodId || '' });
+  var result = PayrollEngine.runPayrollRun(email, { periodId: periodId || '', forceRun: forceRun === true });
   return JSON.stringify(result);
 }
 

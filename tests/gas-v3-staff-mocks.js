@@ -78,7 +78,8 @@ function makeV3StaffMocks() {
       },
       resolveActor: function (email) { return { email: email, role: 'CEO', personCode: 'TCEO' }; },
       enforcePermission: function () { return true; },
-      enforceFinancialAccess: function () { return true; }
+      enforceFinancialAccess: function () { return true; },
+      hasFinancialAccess: function (actor) { return !!actor && (actor.role === 'CEO' || actor.role === 'SYSTEM'); }
     },
     Logger: {
       info: function () {}, warn: function () {}, error: function () {}
@@ -110,6 +111,29 @@ function installV3StaffMocks() {
   global.Identifiers   = mocks.Identifiers;
   global.Session       = mocks.Session;
   global.Utilities     = mocks.Utilities;
+
+  // Priority 2 (2026-12-10) — PayrollEngine now consults these. Neutral
+  // defaults so pre-P2 payroll tests keep their meaning: month not locked,
+  // nobody calculated, no supplemental hours, and every person with work-log
+  // hours has CONFIRMED their timesheet (gate passes). P2 tests override.
+  global.PayrollPeriodState = {
+    EVENTS: { LOCKED: 'PAYROLL_PERIOD_LOCKED', UNLOCKED: 'PAYROLL_PERIOD_UNLOCKED', CALCULATED: 'PAYROLL_CALCULATED' },
+    getLock: function () { return { locked: false, at: '', by: '', reason: '' }; },
+    getCalculatedPersons: function () { return {}; },
+    getState: function () { return { lock: { locked: false }, calculated: {} }; }
+  };
+  global.SupplementalHoursEngine = {
+    STATUS: { PENDING: 'PENDING_APPROVAL', APPROVED: 'APPROVED', REJECTED: 'REJECTED' },
+    getEntries: function () { return []; }
+  };
+  global.TimesheetConfirmationEngine = {
+    getConfirmationStatus: function (half) {
+      var hours = global.PayrollEngine ? global.PayrollEngine.aggregateHours_(String(half).substring(0, 7)) : {};
+      return { period_closed: true, persons: Object.keys(hours).map(function (pc) {
+        return { person_code: pc, status: 'CONFIRMED', clients: [] };
+      }) };
+    }
+  };
   return mocks;
 }
 

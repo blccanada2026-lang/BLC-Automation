@@ -192,6 +192,9 @@ var RBAC = (function () {
     // SYSTEM is deliberately NOT granted either.
     SUPPLEMENTAL_HOURS_SUBMIT:  'SUPPLEMENTAL_HOURS_SUBMIT',
     SUPPLEMENTAL_HOURS_APPROVE: 'SUPPLEMENTAL_HOURS_APPROVE',
+    // P2: re-open a locked payroll month (appends PAYROLL_PERIOD_UNLOCKED).
+    // CEO only — not HR, not SYSTEM.
+    PAYROLL_PERIOD_UNLOCK: 'PAYROLL_PERIOD_UNLOCK',
     REPORT_GENERATE:     'REPORT_GENERATE',     // Generate payroll/operational reports
     // ── Queue ────────────────────────────────────────────────
     QUEUE_MODIFY:       'QUEUE_MODIFY',    // Update STG_PROCESSING_QUEUE entries
@@ -316,6 +319,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  false,
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -360,6 +364,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -412,6 +417,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  false,
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -456,6 +462,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    false,  // PM cannot change system config
@@ -500,6 +507,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: true,  // CEO only (CTO 2026-12-10)
       SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
       SUPPLEMENTAL_HOURS_APPROVE: true,   // P2: CEO + HR_ACCOUNTING only
+      PAYROLL_PERIOD_UNLOCK: true,   // P2: CEO only
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -544,6 +552,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  false,
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -594,6 +603,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  false,
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -637,6 +647,7 @@ var RBAC = (function () {
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  false,
       SUPPLEMENTAL_HOURS_APPROVE: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -650,6 +661,14 @@ var RBAC = (function () {
     },
 
     // ── HR_ACCOUNTING ─────────────────────────────────────────
+    // PRIORITY 2 (CTO-approved 2026-12-10): HR may now RUN payroll and give
+    // final APPROVAL (PAYROLL_RUN, APPROVE_ALL_PAYROLL — also added to
+    // HR_ACCOUNTING_FINANCIAL_ACTIONS_), so payroll isn't blocked while the
+    // CEO travels. Raj 2026-12-10: HR gets PAYROLL_RUN everywhere it is used
+    // (incl. bank details, portal links, Preview-As, rating/feedback sends).
+    // PAYROLL_COMMIT, BONUS_COMMIT and PAYROLL_PERIOD_UNLOCK stay CEO-only;
+    // runBonusRun() checks BONUS_COMMIT, so HR cannot commit the bonus.
+    // Original Phase B1 note follows.
     // Payroll automation role (Phase B1). PREPARE + REVIEW only —
     // dry-run previews, send paystub emails, generate reports. No
     // commit authority: PAYROLL_COMMIT/BONUS_COMMIT/APPROVE_ALL_PAYROLL
@@ -673,18 +692,19 @@ var RBAC = (function () {
       QC_APPROVE:      false,
       QC_REJECT:       false,
       BILLING_RUN:     true,   // Billing is financial-team-only (CEO/ADMIN/HR_ACCOUNTING) — corrected 2026-08-05
-      PAYROLL_RUN:     false,  // the existing, fused commit-shaped action — not granted in Phase B1
+      PAYROLL_RUN:     true,   // P2 (CTO 2026-12-10) — runPayrollRun; also passes enforceFinancialAccess(PAYROLL_RUN)
       PAYROLL_VIEW:    true,
       PAYROLL_PREVIEW:     true,
       PAYROLL_COMMIT:      false,
       BONUS_PREVIEW:       true,
       BONUS_COMMIT:        false,
-      APPROVE_ALL_PAYROLL: false,
+      APPROVE_ALL_PAYROLL: true,    // P2 (CTO 2026-12-10) — approveAllPayroll + period lock
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       TIMESHEET_UNLOCK_SENT: false,
       SUPPLEMENTAL_HOURS_SUBMIT:  true,   // P2: scope via ACTION_SCOPES
       SUPPLEMENTAL_HOURS_APPROVE: true,   // P2: CEO + HR_ACCOUNTING only
+      PAYROLL_PERIOD_UNLOCK: false,
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -1291,14 +1311,18 @@ var RBAC = (function () {
 
   // Actions HR_ACCOUNTING may pass enforceFinancialAccess() for — the
   // PREPARE + REVIEW set from the recorded business decision
-  // (PAYROLL_AUTOMATION_ARCHITECTURE.md §2). Deliberately does NOT
-  // include PAYROLL_RUN, PAYROLL_COMMIT, BONUS_COMMIT, or
-  // APPROVE_ALL_PAYROLL — those stay CEO/SYSTEM-only.
+  // (PAYROLL_AUTOMATION_ARCHITECTURE.md §2), plus — Priority 2, CTO
+  // 2026-12-10 — PAYROLL_RUN and APPROVE_ALL_PAYROLL. Deliberately does NOT
+  // include PAYROLL_COMMIT, BONUS_COMMIT or PAYROLL_PERIOD_UNLOCK — those
+  // stay CEO/SYSTEM-only. A call with NO action still rejects HR, so every
+  // HR-reachable call site must name its action.
   var HR_ACCOUNTING_FINANCIAL_ACTIONS_ = {
-    PAYROLL_PREVIEW:    true,
-    BONUS_PREVIEW:      true,
-    TIMESHEET_GENERATE: true,
-    REPORT_GENERATE:    true
+    PAYROLL_PREVIEW:     true,
+    BONUS_PREVIEW:       true,
+    TIMESHEET_GENERATE:  true,
+    REPORT_GENERATE:     true,
+    PAYROLL_RUN:         true,   // P2
+    APPROVE_ALL_PAYROLL: true    // P2
   };
 
   // Actions ADMIN may pass enforceFinancialAccess() for — deliberately

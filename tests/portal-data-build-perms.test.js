@@ -43,6 +43,8 @@ beforeEach(() => {
   mocks.RBAC.ACTIONS.WORK_LOG_AMEND = 'WORK_LOG_AMEND';
   mocks.RBAC.ACTIONS.WORK_LOG_VOID = 'WORK_LOG_VOID';
   mocks.RBAC.ACTIONS.WORK_LOG_CORRECTION_ADMIN = 'WORK_LOG_CORRECTION_ADMIN';
+  // P2 (2026-12-10) payroll flags
+  ['APPROVE_ALL_PAYROLL', 'BONUS_COMMIT', 'PAYROLL_PERIOD_UNLOCK'].forEach(a => { mocks.RBAC.ACTIONS[a] = a; });
   loadSrc('../src/07-portal/PortalData.gs');
 });
 
@@ -74,9 +76,24 @@ describe('PortalData buildPerms_ — canRunPayroll/canApprovePayroll/canManageSt
     expect(perms.canRunPayroll).toBe(false);
   });
 
-  test('canApprovePayroll reflects RBAC.hasPermission(actor, PAYROLL_RUN), not the raw role string', () => {
-    const perms = getPerms('HR_ACCOUNTING', (actor, action) => action === 'PAYROLL_RUN');
+  test('canApprovePayroll reflects RBAC.hasPermission(actor, APPROVE_ALL_PAYROLL) (P2), not the raw role string', () => {
+    const perms = getPerms('HR_ACCOUNTING', (actor, action) => action === 'APPROVE_ALL_PAYROLL');
     expect(perms.canApprovePayroll).toBe(true);
+    expect(getPerms('HR_ACCOUNTING', (actor, action) => action === 'PAYROLL_RUN').canApprovePayroll).toBe(false);
+  });
+
+  test('P2: canRunBonus = BONUS_COMMIT, canUnlockPayroll = PAYROLL_PERIOD_UNLOCK', () => {
+    const hr = getPerms('HR_ACCOUNTING', (a, x) => x === 'PAYROLL_RUN' || x === 'APPROVE_ALL_PAYROLL');
+    expect([hr.canRunPayroll, hr.canApprovePayroll, hr.canRunBonus, hr.canUnlockPayroll]).toEqual([true, true, false, false]);
+    const ceo = getPerms('CEO', (a, x) => x === 'BONUS_COMMIT' || x === 'PAYROLL_PERIOD_UNLOCK');
+    expect([ceo.canRunBonus, ceo.canUnlockPayroll]).toEqual([true, true]);
+  });
+
+  test('P2: canRunCeoFinancial = PAYROLL_RUN AND no-action financial access — false for HR, true for CEO', () => {
+    mocks.RBAC.hasFinancialAccess = (actor, action) => actor.role === 'CEO' && !action;
+    expect(getPerms('HR_ACCOUNTING', (a, x) => x === 'PAYROLL_RUN').canRunCeoFinancial).toBe(false);
+    expect(getPerms('CEO', (a, x) => x === 'PAYROLL_RUN').canRunCeoFinancial).toBe(true);
+    expect(getPerms('CEO', () => false).canRunCeoFinancial).toBe(false);
   });
 
   test('canApprovePayroll is false when RBAC.hasPermission denies it, even for role "CEO"', () => {
@@ -100,7 +117,7 @@ describe('PortalData buildPerms_ — canRunPayroll/canApprovePayroll/canManageSt
     // regression check that the fix didn't change today's behavior for
     // existing roles, only how it's computed.
     const ceoPerms = getPerms('CEO', (actor, action) =>
-      action === 'PAYROLL_RUN' || action === 'ADMIN_CONFIG');
+      action === 'PAYROLL_RUN' || action === 'APPROVE_ALL_PAYROLL' || action === 'ADMIN_CONFIG');
     expect(ceoPerms.canRunPayroll).toBe(true);
     expect(ceoPerms.canApprovePayroll).toBe(true);
     expect(ceoPerms.canManageStaff).toBe(true);

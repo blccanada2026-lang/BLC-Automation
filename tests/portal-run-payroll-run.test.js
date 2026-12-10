@@ -27,7 +27,7 @@ test('resolves the actor from ptoken and calls PayrollEngine.runPayrollRun with 
 
   expect(PortalAuth.resolveEmail).toHaveBeenCalledWith('TOKEN123');
   expect(PayrollEngine.runPayrollRun).toHaveBeenCalledWith(
-    'test-ceo@test.blc.internal', { periodId: '2026-08' }
+    'test-ceo@test.blc.internal', { periodId: '2026-08', forceRun: false }
   );
   expect(JSON.parse(json).processed).toBe(3);
 });
@@ -36,6 +36,15 @@ test('blank periodId passes through as empty string default', () => {
   portal_runPayrollRun('TOKEN123', '');
 
   expect(PayrollEngine.runPayrollRun).toHaveBeenCalledWith(
-    'test-ceo@test.blc.internal', { periodId: '' }
+    'test-ceo@test.blc.internal', { periodId: '', forceRun: false }
   );
+});
+
+test('P2: forceRun is passed only when exactly true', () => {
+  portal_runPayrollRun('TOKEN123', '2026-08', true);
+  expect(PayrollEngine.runPayrollRun).toHaveBeenLastCalledWith(
+    'test-ceo@test.blc.internal', { periodId: '2026-08', forceRun: true });
+  portal_runPayrollRun('TOKEN123', '2026-08', 'true');
+  expect(PayrollEngine.runPayrollRun).toHaveBeenLastCalledWith(
+    'test-ceo@test.blc.internal', { periodId: '2026-08', forceRun: false });
 });

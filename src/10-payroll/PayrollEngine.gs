@@ -28,9 +28,33 @@
 // ║    3. Staff confirms via portal → PAYROLL_CONFIRMED      ║
 // ║    4. CEO approves all → PAYROLL_PROCESSED              ║
 // ║                                                         ║
-// ║  Permission: PAYROLL_RUN (CEO only) +                   ║
-// ║              enforceFinancialAccess()                   ║
+// ║  Permission (Priority 2, CTO 2026-12-10):               ║
+// ║    runPayrollRun     PAYROLL_RUN — CEO + HR_ACCOUNTING   ║
+// ║    approveAllPayroll APPROVE_ALL_PAYROLL — CEO + HR      ║
+// ║    runBonusRun       PAYROLL_RUN + BONUS_COMMIT — CEO    ║
+// ║    unlockPayrollPeriod PAYROLL_PERIOD_UNLOCK — CEO       ║
+// ║    each also enforceFinancialAccess(actor, <action>)    ║
 // ╚══════════════════════════════════════════════════════════╝
+//
+// PRIORITY 2 (2026-12-10):
+//   SUPPLEMENTAL PAY — approved FACT_SUPPLEMENTAL_HOURS entries are paid in
+//     their own PAYROLL_SUPPLEMENTAL row per person per run (total_pay =
+//     hours × pay_design, INR — NO FX, all staff rates are INR), listing the
+//     entry ids it pays in payload_json. A re-run pays only entries not yet
+//     paid, so hours approved after a run (or after an unlock) still get paid.
+//     Kept out of design_hours/qc_hours (D7 reconciliation sums only those).
+//   TIMESHEET GATE — runPayrollRun checks every person with work-log hours
+//     against P1's FACT_TIMESHEET_CONFIRMATIONS (both halves of the month).
+//     Anyone not CONFIRMED → returns { blocked: true, unconfirmed } and writes
+//     nothing, unless options.forceRun (logged with who was unconfirmed).
+//     forceRun overrides ONLY this gate.
+//     (T10 → T11 call into TimesheetConfirmationEngine: required by the P2
+//     brief; resolved at call time, so load order is unaffected.)
+//   PERIOD LOCK — approveAllPayroll appends PAYROLL_PERIOD_LOCKED once every
+//     calculated person is PROCESSED. A locked month refuses runPayrollRun,
+//     runBonusRun, approveAllPayroll and new supplemental hours; the CEO's
+//     unlockPayrollPeriod appends PAYROLL_PERIOD_UNLOCKED. Latest row wins
+//     (PayrollPeriodState.getLock).
 //
 // CURRENCY RULE:
 //   ALL amounts written to FACT_PAYROLL_LEDGER are in INR.
@@ -701,6 +725,121 @@ var PayrollEngine = (function () {
   }
 
   // ============================================================
+  // SECTION 6b: PRIORITY 2 — LOCK, TIMESHEET GATE, SUPPLEMENTAL PAY
+  // ============================================================
+
+  function readLedger_(periodId) {
+    try {
+      return DAL.readAll(Config.TABLES.FACT_PAYROLL_LEDGER, { callerModule: MODULE, periodId: periodId });
+    } catch (e) {
+      if (e.code === 'SHEET_NOT_FOUND') return [];
+      throw e;
+    }
+  }
+
+  /** Throws a plain-language error if the month is locked. */
+  function assertNotLocked_(periodId, what, ledgerRows) {
+    var lock = PayrollPeriodState.getLock(periodId, ledgerRows);
+    if (lock.locked) {
+      throw new Error('Payroll for ' + periodId + ' is locked (approved by ' + (lock.by || '?') + ' on ' +
+                      String(lock.at).substring(0, 10) + ') — ' + what + ' is not allowed. ' +
+                      'The CEO must unlock the period first.');
+    }
+  }
+
+  /**
+   * Pre-payroll timesheet gate (P2 Piece 2). Checks every person with
+   * work-log hours against both halves of the month in
+   * FACT_TIMESHEET_CONFIRMATIONS. A person passes only if every client in
+   * every half they have hours in is CONFIRMED on the current lines (a stale
+   * or disputed confirmation fails). Hours that appear on no client
+   * timesheet (job doesn't resolve to a client — D7) also fail.
+   * @returns {{ ok: boolean, unconfirmed: Object[], halves: Object[] }}
+   */
+  function checkTimesheetGate_(periodId, personCodes, staffCache) {
+    var halves = ['A', 'B'].map(function (h) {
+      var st = TimesheetConfirmationEngine.getConfirmationStatus(periodId + h);
+      var byPerson = {};
+      st.persons.forEach(function (p) { byPerson[String(p.person_code).toUpperCase()] = p; });
+      return { period_id: periodId + h, closed: !!st.period_closed, byPerson: byPerson };
+    });
+    var unconfirmed = [];
+    personCodes.forEach(function (pc) {
+      var code = String(pc).toUpperCase(), issues = [], seen = false;
+      halves.forEach(function (h) {
+        var p = h.byPerson[code];
+        if (!p) return;
+        seen = true;
+        if (p.status !== 'CONFIRMED') {
+          var bad = (p.clients || []).filter(function (c) { return c.status !== 'CONFIRMED'; })
+                                     .map(function (c) { return c.client_code + ' ' + c.status.toLowerCase(); });
+          issues.push(h.period_id + ': ' + (bad.length ? bad.join(', ') : p.status.toLowerCase()) +
+                      (h.closed ? '' : ' (period not closed yet)'));
+        }
+      });
+      if (!seen) issues.push('hours are on no client timesheet (job does not resolve to a client)');
+      if (issues.length) {
+        unconfirmed.push({ person_code: code, name: (staffCache[pc] && staffCache[pc].name) || code, issues: issues });
+      }
+    });
+    return { ok: unconfirmed.length === 0, unconfirmed: unconfirmed,
+             halves: halves.map(function (h) { return { period_id: h.period_id, closed: h.closed }; }) };
+  }
+
+  /** entry ids already paid by earlier PAYROLL_SUPPLEMENTAL rows: { PC: { entryId: true } } */
+  function paidSupplementalIds_(ledgerRows) {
+    var paid = {};
+    ledgerRows.forEach(function (r) {
+      if (String(r.event_type || '').trim() !== 'PAYROLL_SUPPLEMENTAL') return;
+      var pc = String(r.person_code || '').trim().toUpperCase(), ids = [];
+      try { ids = (JSON.parse(r.payload_json || '{}').entry_ids) || []; } catch (e) { ids = []; }
+      paid[pc] = paid[pc] || {};
+      ids.forEach(function (id) { paid[pc][id] = true; });
+    });
+    return paid;
+  }
+
+  /**
+   * Approved supplemental entries not yet paid, per person, with INR pay.
+   * pay = hours × pay_design (INR — no conversion, CTO decision 8).
+   * @returns {Object} { PC: { hours, pay, rate, by_category, entry_ids } }
+   */
+  function unpaidSupplemental_(periodId, ledgerRows, staffCache) {
+    var paid = paidSupplementalIds_(ledgerRows), out = {};
+    SupplementalHoursEngine.getEntries(periodId).forEach(function (e) {
+      if (e.status !== SupplementalHoursEngine.STATUS.APPROVED) return;
+      if (paid[e.person_code] && paid[e.person_code][e.event_id]) return;
+      var o = out[e.person_code] = out[e.person_code] || { hours: 0, by_category: {}, entry_ids: [] };
+      o.hours = Math.round((o.hours + e.hours) * 100) / 100;
+      o.by_category[e.category] = Math.round(((o.by_category[e.category] || 0) + e.hours) * 100) / 100;
+      o.entry_ids.push(e.event_id);
+    });
+    Object.keys(out).forEach(function (pc) {
+      var staff = staffCache[pc];
+      out[pc].rate = staff ? staff.pay_design : 0;
+      out[pc].pay  = Math.round(out[pc].hours * out[pc].rate * 100) / 100;
+      out[pc].entry_ids.sort();
+    });
+    return out;
+  }
+
+  // Short stable fingerprint of the entry ids a supplemental row pays —
+  // keeps the idempotency key bounded however many entries there are.
+  function idsHash_(ids) {
+    var h = 0x811c9dc5, str = ids.join('|');
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
+    return ('0000000' + h.toString(16)).slice(-8);
+  }
+
+  function categoryText_(byCategory) {
+    return Object.keys(byCategory).sort().map(function (c) { return c + ' ' + byCategory[c] + 'h'; }).join(', ');
+  }
+
+  function resolveCeoRecipient_() {
+    return PropertiesService.getScriptProperties().getProperty('CEO_BRIEFING_RECIPIENT') || 'raj.nair@bluelotuscanada.ca';
+  }
+
+  // ============================================================
   // SECTION 7: PAYOUT STATEMENT EMAIL
   //
   // Sends a payout statement summary to the staff member via MailApp.
@@ -715,7 +854,7 @@ var PayrollEngine = (function () {
       || 'HR@bluelotuscanada.ca';
   }
 
-  function sendPaystubEmail_(staff, personCode, periodId, row) {
+  function sendPaystubEmail_(staff, personCode, periodId, row, supp) {
     // Under HR routing the recipient no longer depends on staff.email — a
     // missing address must not suppress the email HR still needs to see.
     if (!PAYSTUB_ROUTE_TO_HR_ && !staff.email) {
@@ -738,14 +877,23 @@ var PayrollEngine = (function () {
         'PAYOUT STATEMENT SUMMARY',
         '───────────────────────────────',
         'Period:          ' + periodId,
-        'Design Hours:    ' + (row.design_hours || 0) + ' hrs',
-        'QC Hours:        ' + (row.qc_hours     || 0) + ' hrs',
-        'Design Pay:      INR ' + (row.design_pay || 0).toFixed(2),
-        'QC Pay:          INR ' + (row.qc_pay    || 0).toFixed(2),
-        'Total Pay:       INR ' + (row.total_pay || 0).toFixed(2),
+        'Design Hours:    ' + ((row && row.design_hours) || 0) + ' hrs',
+        'QC Hours:        ' + ((row && row.qc_hours)     || 0) + ' hrs',
+        'Design Pay:      INR ' + ((row && row.design_pay) || 0).toFixed(2),
+        'QC Pay:          INR ' + ((row && row.qc_pay)     || 0).toFixed(2)
+      ];
+      // Priority 2: supplemental hours, broken out by category. row may be
+      // null for a supplemental-only statement (no work-log hours, or
+      // newly approved hours paid by a re-run).
+      if (supp) {
+        bodyLines.push('Supplemental:    ' + supp.hours + ' hrs (' + categoryText_(supp.by_category) + ')');
+        bodyLines.push('Supplemental Pay: INR ' + supp.pay.toFixed(2) + '  (' + supp.hours + ' hrs × INR ' + supp.rate + ')');
+      }
+      bodyLines.push(
+        'Total Pay:       INR ' + (((row && row.total_pay) || 0) + (supp ? supp.pay : 0)).toFixed(2),
         '───────────────────────────────',
         ''
-      ];
+      );
       if (PAYSTUB_ROUTE_TO_HR_) {
         bodyLines.push(
           '(HR review copy — forward to ' + staff.name + ' <' + (staff.email || 'no email on file') + '> after checking.)',
@@ -913,6 +1061,16 @@ var PayrollEngine = (function () {
         lines = lines.concat(formatBasePaySection_(sections.basePay));
         anySectionRendered = true;
       }
+      if (sections.supplemental && sections.supplemental.length > 0) {
+        lines = lines.concat(formatSupplementalSection_(sections.supplemental));
+        anySectionRendered = true;
+      }
+      if (sections.forcedUnconfirmed && sections.forcedUnconfirmed.length > 0) {
+        lines.push('RUN ANYWAY — TIMESHEETS NOT CONFIRMED', '───────────────────────────────');
+        sections.forcedUnconfirmed.forEach(function (u) { lines.push(u.person_code + '  ' + u.name + '  ' + u.issues.join('; ')); });
+        lines.push('───────────────────────────────', '');
+        anySectionRendered = true;
+      }
       if (sections.supervisorBonus && sections.supervisorBonus.length > 0) {
         lines = lines.concat(formatSupervisorBonusSection_(sections.supervisorBonus));
         anySectionRendered = true;
@@ -940,11 +1098,18 @@ var PayrollEngine = (function () {
       lines.push('');
       lines.push('— BLC Payout System');
 
-      MailApp.sendEmail({
+      if (meta.runBy) lines.splice(3, 0, 'Run by: ' + meta.runBy, '');
+      var mail = {
         to:      recipient,
         subject: 'BLC Payout Statement Summary — ' + periodId + ' (Review)',
         body:    lines.join('\n')
-      });
+      };
+      // P2: when HR (not the CEO) runs payroll, the CEO gets a copy.
+      if (meta.ccCeo) {
+        var ceo = resolveCeoRecipient_();
+        if (ceo && ceo.toLowerCase() !== String(recipient).toLowerCase()) mail.cc = ceo;
+      }
+      MailApp.sendEmail(mail);
 
       Logger.info('PAYOUT_STATEMENT_SUMMARY_SENT', {
         module: MODULE, message: 'Payout statement summary sent', period_id: periodId, recipient: recipient
@@ -966,6 +1131,19 @@ var PayrollEngine = (function () {
       total += row.total_pay;
     });
     lines.push('Period Total: INR ' + (Math.round(total * 100) / 100).toFixed(2));
+    lines.push('───────────────────────────────');
+    lines.push('');
+    return lines;
+  }
+
+  function formatSupplementalSection_(supplemental) {
+    var lines = ['SUPPLEMENTAL HOURS (approved, hours × design rate, INR)', '───────────────────────────────'];
+    var total = 0;
+    supplemental.forEach(function (r) {
+      lines.push(r.person_code + '  ' + r.name + '  ' + r.hours + 'h (' + categoryText_(r.by_category) + ')  INR ' + r.pay.toFixed(2));
+      total += r.pay;
+    });
+    lines.push('Supplemental Total: INR ' + (Math.round(total * 100) / 100).toFixed(2));
     lines.push('───────────────────────────────');
     lines.push('');
     return lines;
@@ -1067,6 +1245,7 @@ var PayrollEngine = (function () {
           design_pay:       0,
           qc_pay:           0,
           supervisor_bonus: 0,
+          supplemental_pay: 0,
           total_pay:        0,
           status:           'PENDING_CONFIRMATION'
         };
@@ -1075,6 +1254,12 @@ var PayrollEngine = (function () {
       if (etype === 'PAYROLL_CALCULATED') {
         personData[code].design_pay += parseFloat(row.design_pay) || 0;
         personData[code].qc_pay     += parseFloat(row.qc_pay)     || 0;
+      } else if (etype === 'PAYROLL_SUPPLEMENTAL') {
+        // P2: no MART column of its own (header unchanged) — counted in total_pay.
+        personData[code].supplemental_pay += parseFloat(row.total_pay) || 0;
+        // A top-up after final approval waits for approveAllPayroll again
+        // (no re-confirmation needed) — show it as CONFIRMED until then.
+        if (personData[code].status === 'PROCESSED') personData[code].status = 'CONFIRMED';
       } else if (etype === 'PAYROLL_BONUS_SUPERVISOR' || etype === 'PAYROLL_BONUS_ADJUSTED') {
         personData[code].supervisor_bonus += parseFloat(row.bonus_amount) || 0;
       } else if (etype === 'PAYROLL_CONFIRMED') {
@@ -1089,7 +1274,7 @@ var PayrollEngine = (function () {
     var codes     = Object.keys(personData);
     for (var j = 0; j < codes.length; j++) {
       var p = personData[codes[j]];
-      var total = Math.round((p.design_pay + p.qc_pay + p.supervisor_bonus) * 100) / 100;
+      var total = Math.round((p.design_pay + p.qc_pay + p.supervisor_bonus + p.supplemental_pay) * 100) / 100;
       martRows.push({
         period_id:        periodId,
         person_code:      codes[j],
@@ -1135,7 +1320,9 @@ var PayrollEngine = (function () {
    * @param {string} actorEmail
    * @param {Object} [options]
    * @param {string} [options.periodId]  Default: current period
-   * @returns {{ processed, skipped, errors, by_person, period_id }}
+   * @param {boolean} [options.forceRun]  P2: run even if timesheets aren't all confirmed (logged)
+   * @returns {{ processed, skipped, errors, by_person, period_id, supplemental, blocked?, unconfirmed? }}
+   *   blocked:true → nothing written; unconfirmed lists who/why. Locked month → throws.
    */
   function runPayrollRun(actorEmail, options) {
     options = options || {};
@@ -1145,9 +1332,13 @@ var PayrollEngine = (function () {
       // ── 1. Auth — double-guard ────────────────────────────
       var actor = RBAC.resolveActor(actorEmail);
       RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-      RBAC.enforceFinancialAccess(actor);
+      RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_RUN);   // CEO + HR_ACCOUNTING (P2)
 
       var periodId = options.periodId || Identifiers.generateCurrentPeriodId();
+
+      // ── 1b. Period lock (P2) ──────────────────────────────
+      var ledgerRows = readLedger_(periodId);
+      assertNotLocked_(periodId, 'running payroll', ledgerRows);
 
       Logger.info('PAYROLL_RUN_START', {
         module: MODULE, message: 'Base pay run started',
@@ -1172,12 +1363,35 @@ var PayrollEngine = (function () {
       // ── 3. Aggregate hours ────────────────────────────────
       var hoursMap    = aggregateHours_(periodId);
       var personCodes = Object.keys(hoursMap);
+      var suppMap     = unpaidSupplemental_(periodId, ledgerRows, staffCache);   // P2 — approved only
 
-      if (personCodes.length === 0) {
+      if (personCodes.length === 0 && Object.keys(suppMap).length === 0) {
         Logger.warn('PAYROLL_NO_HOURS', {
           module: MODULE, message: 'No work logs found for period', period_id: periodId
         });
-        return { processed: 0, skipped: 0, errors: [], by_person: [], period_id: periodId };
+        return { processed: 0, skipped: 0, errors: [], by_person: [], supplemental: [], period_id: periodId };
+      }
+
+      // ── 3b. Timesheet confirmation gate (P2) ──────────────
+      // Only people not yet calculated this month need checking — a re-run
+      // that only pays newly approved supplemental hours isn't re-gated.
+      var calculated = PayrollPeriodState.getCalculatedPersons(periodId, ledgerRows);
+      var toGate = personCodes.filter(function (pc) { return !calculated[String(pc).toUpperCase()]; });
+      var gate = toGate.length ? checkTimesheetGate_(periodId, toGate, staffCache) : { ok: true, unconfirmed: [] };
+      if (!gate.ok && !options.forceRun) {
+        Logger.warn('PAYROLL_TIMESHEET_GATE', {
+          module: MODULE, message: 'Not run — timesheets not all confirmed', period_id: periodId,
+          actor: actor.personCode, unconfirmed: gate.unconfirmed.map(function (u) { return u.person_code; }).join(',')
+        });
+        return { processed: 0, skipped: 0, errors: [], by_person: [], supplemental: [], period_id: periodId,
+                 blocked: true, warning: 'TIMESHEETS_NOT_CONFIRMED', unconfirmed: gate.unconfirmed };
+      }
+      if (!gate.ok) {
+        Logger.warn('PAYROLL_FORCE_RUN', {
+          module: MODULE, message: 'Run anyway — timesheet confirmation gate overridden', period_id: periodId,
+          actor: actor.personCode, actor_role: actor.role,
+          unconfirmed: gate.unconfirmed.map(function (u) { return u.person_code + ' [' + u.issues.join('; ') + ']'; }).join(' | ')
+        });
       }
 
       // ── 4. Ensure FACT partition ──────────────────────────
@@ -1185,7 +1399,7 @@ var PayrollEngine = (function () {
 
       // ── 5. Process each person ────────────────────────────
       var processed = 0, skipped = 0, errors = [], byPerson = [];
-      var wasPartial = false;
+      var wasPartial = false, baseRows = {}, suppDone = [];
 
       for (var i = 0; i < personCodes.length; i++) {
 
@@ -1249,7 +1463,8 @@ var PayrollEngine = (function () {
             callerModule: MODULE, periodId: periodId
           });
 
-          sendPaystubEmail_(staff, personCode, periodId, payrollRow);
+          if (!suppMap[personCode]) sendPaystubEmail_(staff, personCode, periodId, payrollRow, null);
+          else baseRows[personCode] = payrollRow;   // emailed together with supplemental below
 
           byPerson.push(payCalc);
           processed++;
@@ -1269,14 +1484,72 @@ var PayrollEngine = (function () {
         }
       }
 
-      // ── 6. Send HR summary ────────────────────────────────
-      if (processed > 0) sendPayoutStatementSummary_(periodId, { basePay: byPerson }, { committed: true, quarterPeriodId: null });
+      // ── 5b. Supplemental pay (P2) — own row, approved entries not yet paid
+      var suppCodes = wasPartial ? [] : Object.keys(suppMap).sort();
+      for (var k = 0; k < suppCodes.length; k++) {
+        if (HealthMonitor.isApproachingLimit()) {
+          wasPartial = true;
+          Logger.warn('PAYROLL_RUN_PARTIAL', { module: MODULE, message: 'Stopping supplemental — quota limit approaching',
+                                               remaining: suppCodes.length - k });
+          break;
+        }
+        var sc = suppCodes[k], sup = suppMap[sc], sStaff = staffCache[sc];
+        try {
+          if (!sStaff) { errors.push(sc + ': supplemental hours but not found in DIM_STAFF_ROSTER'); continue; }
+          var suppKey = buildIdempotencyKey_('PAYROLL_SUPPLEMENTAL', sc, periodId) + '|' + idsHash_(sup.entry_ids);
+          if (hasEvent_(suppKey, periodId)) continue;
+          var suppRow = {
+            event_id:        Identifiers.generateId(),
+            period_id:       periodId,
+            event_type:      'PAYROLL_SUPPLEMENTAL',
+            timestamp:       new Date().toISOString(),
+            actor_code:      actor.personCode || '',
+            actor_role:      actor.role       || '',
+            person_code:     sc,
+            design_hours:    0,
+            qc_hours:        0,
+            design_pay:      0,
+            qc_pay:          0,
+            bonus_amount:    0,
+            total_pay:       sup.pay,
+            status:          'PENDING_CONFIRMATION',
+            notes:           'Supplemental ' + sup.hours + 'h (' + categoryText_(sup.by_category) + ') × INR ' + sup.rate,
+            idempotency_key: suppKey,
+            payload_json:    JSON.stringify({ name: sStaff.name, supplemental_hours: sup.hours, rate_inr: sup.rate,
+                                              by_category: sup.by_category, entry_ids: sup.entry_ids })
+          };
+          DAL.appendRow(Config.TABLES.FACT_PAYROLL_LEDGER, suppRow, { callerModule: MODULE, periodId: periodId });
+          sendPaystubEmail_(sStaff, sc, periodId, baseRows[sc] || null, sup);
+          suppDone.push({ person_code: sc, name: sStaff.name, hours: sup.hours, pay: sup.pay,
+                          by_category: sup.by_category, entries: sup.entry_ids.length });
+          Logger.info('PAYROLL_SUPPLEMENTAL_CALCULATED', { module: MODULE, person_code: sc, hours: sup.hours,
+                                                          total_inr: sup.pay, entries: sup.entry_ids.length });
+        } catch (suppErr) {
+          Logger.error('PAYROLL_SUPPLEMENTAL_ERROR', { module: MODULE, person_code: sc, error: suppErr.message });
+          errors.push(sc + ' (supplemental): ' + suppErr.message);
+        }
+      }
+      // A base row whose supplemental write failed/was skipped still gets its paystub.
+      Object.keys(baseRows).forEach(function (pc) {
+        if (!suppDone.some(function (d) { return d.person_code === pc; })) {
+          sendPaystubEmail_(staffCache[pc], pc, periodId, baseRows[pc], null);
+        }
+      });
+
+      // ── 6. Send HR summary (CEO copied when HR ran it — P2) ─
+      var isCeo = String(actor.role || '').toUpperCase() === 'CEO';
+      if (processed > 0 || suppDone.length > 0) {
+        sendPayoutStatementSummary_(periodId,
+          { basePay: byPerson, supplemental: suppDone, forcedUnconfirmed: gate.ok ? [] : gate.unconfirmed },
+          { committed: true, quarterPeriodId: null, ccCeo: !isCeo, runBy: (actor.personCode || '') + ' (' + (actor.role || '') + ')' });
+      }
 
       // ── 7. Refresh MART ───────────────────────────────────
-      if (processed > 0) refreshMartPayrollSummary_(periodId);
+      if (processed > 0 || suppDone.length > 0) refreshMartPayrollSummary_(periodId);
 
       var result = { processed: processed, skipped: skipped, errors: errors,
-                     by_person: byPerson, period_id: periodId, partial: wasPartial };
+                     by_person: byPerson, supplemental: suppDone, period_id: periodId, partial: wasPartial,
+                     forced: !gate.ok, unconfirmed: gate.unconfirmed };
       Logger.info('PAYROLL_RUN_COMPLETE', {
         module: MODULE, message: 'Base pay run complete', result: JSON.stringify(result)
       });
@@ -1309,11 +1582,15 @@ var PayrollEngine = (function () {
 
     try {
       // ── 1. Auth ───────────────────────────────────────────
+      // P2: HR_ACCOUNTING now has PAYROLL_RUN, but the supervisor bonus
+      // commit stays CEO-only (CTO decision 7) — BONUS_COMMIT at both gates.
       var actor = RBAC.resolveActor(actorEmail);
       RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-      RBAC.enforceFinancialAccess(actor);
+      RBAC.enforcePermission(actor, RBAC.ACTIONS.BONUS_COMMIT);
+      RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.BONUS_COMMIT);
 
       var periodId = options.periodId || Identifiers.generateCurrentPeriodId();
+      assertNotLocked_(periodId, 'running the supervisor bonus');
       // asOfDate = first day of the period — Task 2 effective-dating. This is
       // the supervisor-bonus attribution path itself: a re-run of a past
       // month's bonus after a later supervisor_code change must still credit
@@ -1485,14 +1762,16 @@ var PayrollEngine = (function () {
     var personCode     = actor.personCode;
     var idempotencyKey = buildIdempotencyKey_('PAYROLL_CONFIRMED', personCode, periodId);
 
-    // Check they have a calculated row to confirm
+    // Check they have a calculated row to confirm (base pay, or — P2 —
+    // supplemental pay only, e.g. someone with only training hours)
     var calculated;
     try {
-      calculated = DAL.readWhere(
-        Config.TABLES.FACT_PAYROLL_LEDGER,
-        { person_code: personCode, event_type: 'PAYROLL_CALCULATED' },
-        { periodId: periodId }
-      );
+      calculated = DAL.readAll(Config.TABLES.FACT_PAYROLL_LEDGER, { callerModule: MODULE, periodId: periodId })
+        .filter(function (r) {
+          var t = String(r.event_type || '').trim();
+          return String(r.person_code || '').trim() === personCode &&
+                 (t === 'PAYROLL_CALCULATED' || t === 'PAYROLL_SUPPLEMENTAL');
+        });
     } catch (e) {
       if (e.code === 'SHEET_NOT_FOUND') calculated = [];
       else throw e;
@@ -1547,14 +1826,15 @@ var PayrollEngine = (function () {
   // ============================================================
 
   /**
-   * @param {string} actorEmail  CEO only
+   * @param {string} actorEmail  CEO or HR_ACCOUNTING (P2)
    * @param {string} periodId
-   * @returns {{ processed, skipped, period_id, partial }}
+   * @returns {{ processed, skipped, period_id, partial, locked, awaiting_confirmation }}
+   *   locked:true → PAYROLL_PERIOD_LOCKED written (everyone calculated is now PROCESSED).
    */
   function approveAllPayroll(actorEmail, periodId) {
     var actor = RBAC.resolveActor(actorEmail);
-    RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-    RBAC.enforceFinancialAccess(actor);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL);
+    RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL);   // CEO + HR_ACCOUNTING (P2)
 
     HealthMonitor.startExecution(MODULE);
     var wasPartial = false;
@@ -1574,8 +1854,13 @@ var PayrollEngine = (function () {
         else throw e;
       }
 
-      // Group by person_code → track which events exist
-      var personEvents = {};
+      assertNotLocked_(periodId, 'approving payroll again', allRows);
+
+      // Group by person_code → track which events exist, and (P2) the
+      // latest PAYROLL_PROCESSED / PAYROLL_SUPPLEMENTAL row: supplemental pay
+      // added by a re-run after a person was processed needs processing again
+      // (already approved by CEO/HR as supplemental hours — no re-confirm).
+      var personEvents = {}, lastProcessed = {}, lastSupp = {};
       for (var i = 0; i < allRows.length; i++) {
         var row   = allRows[i];
         var code  = String(row.person_code  || '');
@@ -1583,6 +1868,10 @@ var PayrollEngine = (function () {
         if (!code) continue;
         if (!personEvents[code]) personEvents[code] = {};
         personEvents[code][etype] = true;
+        // Append order (row index), not timestamp — two rows written in the
+        // same millisecond must still compare correctly.
+        if (etype === 'PAYROLL_PROCESSED') lastProcessed[code] = i;
+        if (etype === 'PAYROLL_SUPPLEMENTAL') lastSupp[code] = { ts: i, id: String(row.event_id || '') };
       }
 
       var processed = 0, skipped = 0;
@@ -1602,10 +1891,15 @@ var PayrollEngine = (function () {
         var events     = personEvents[personCode];
 
         // Only process staff who have confirmed but not yet been processed
+        // (or — P2 — who have supplemental pay newer than their last PROCESSED row)
         if (!events['PAYROLL_CONFIRMED']) { skipped++; continue; }
-        if (events['PAYROLL_PROCESSED'])  { skipped++; continue; }
+        var suppAfter = events['PAYROLL_PROCESSED'] && lastSupp[personCode] &&
+                        lastSupp[personCode].ts > lastProcessed[personCode];
+        if (events['PAYROLL_PROCESSED'] && !suppAfter) { skipped++; continue; }
 
-        var idempotencyKey = buildIdempotencyKey_('PAYROLL_PROCESSED', personCode, periodId);
+        var idempotencyKey = buildIdempotencyKey_('PAYROLL_PROCESSED', personCode, periodId) +
+                             (suppAfter ? '|' + lastSupp[personCode].id : '');
+        if (hasEvent_(idempotencyKey, periodId)) { skipped++; continue; }
 
         var processRow = {
           event_id:        Identifiers.generateId(),
@@ -1622,7 +1916,8 @@ var PayrollEngine = (function () {
           bonus_amount:    0,
           total_pay:       0,
           status:          'PROCESSED',
-          notes:           'CEO final approval',
+          notes:           (suppAfter ? 'Supplemental top-up approval' : 'Final approval') + ' by ' +
+                           (actor.role || '') + ' ' + (actor.personCode || ''),
           idempotency_key: idempotencyKey,
           payload_json:    JSON.stringify({ approved_at: new Date().toISOString() })
         };
@@ -1635,15 +1930,82 @@ var PayrollEngine = (function () {
 
       if (processed > 0) refreshMartPayrollSummary_(periodId);
 
+      // ── P2: lock the month once everyone calculated is PROCESSED ──
+      // People who haven't confirmed yet keep it open — approving them
+      // later needs another approveAllPayroll, which a lock would refuse.
+      var awaiting = [];
+      if (!wasPartial) {
+        var after = readLedger_(periodId), st = {};
+        after.forEach(function (r) {
+          var c = String(r.person_code || ''), t = String(r.event_type || '');
+          if (!c) return;
+          st[c] = st[c] || {};
+          if (t === 'PAYROLL_CALCULATED' || t === 'PAYROLL_SUPPLEMENTAL') st[c].calc = true;
+          if (t === 'PAYROLL_PROCESSED') st[c].proc = true;
+        });
+        Object.keys(st).forEach(function (c) { if (st[c].calc && !st[c].proc) awaiting.push(c); });
+      }
+      var locked = false;
+      if (!wasPartial && awaiting.length === 0 && Object.keys(personEvents).length > 0) {
+        var lockId = Identifiers.generateId();
+        DAL.appendRow(Config.TABLES.FACT_PAYROLL_LEDGER, {
+          event_id: lockId, period_id: periodId, event_type: PayrollPeriodState.EVENTS.LOCKED,
+          timestamp: new Date().toISOString(), actor_code: actor.personCode || '', actor_role: actor.role || '',
+          person_code: '', design_hours: 0, qc_hours: 0, design_pay: 0, qc_pay: 0, bonus_amount: 0, total_pay: 0,
+          status: 'LOCKED', notes: 'Locked after final approval',
+          idempotency_key: 'PAYROLL_PERIOD_LOCKED|' + periodId + '|' + lockId, payload_json: '{}'
+        }, { callerModule: MODULE, periodId: periodId });
+        locked = true;
+        Logger.info('PAYROLL_PERIOD_LOCKED', { module: MODULE, period_id: periodId, actor: actor.personCode });
+      }
+
       Logger.info('PAYROLL_ALL_APPROVED', {
-        module: MODULE, processed: processed, skipped: skipped, period_id: periodId
+        module: MODULE, processed: processed, skipped: skipped, period_id: periodId,
+        locked: locked, awaiting_confirmation: awaiting.join(',')
       });
 
-      return { processed: processed, skipped: skipped, period_id: periodId, partial: wasPartial };
+      return { processed: processed, skipped: skipped, period_id: periodId, partial: wasPartial,
+               locked: locked, awaiting_confirmation: awaiting.sort() };
 
     } finally {
       HealthMonitor.endExecution();
     }
+  }
+
+  // ============================================================
+  // SECTION 13b: unlockPayrollPeriod — CEO only (P2 Piece 4)
+  // ============================================================
+
+  /**
+   * Re-opens a locked payroll month (appends PAYROLL_PERIOD_UNLOCKED; the
+   * lock row stays as history, A5). After an unlock: add/approve late
+   * supplemental hours, re-run payroll (pays only new entries), approve
+   * again (re-locks).
+   * @param {string} actorEmail  CEO only (PAYROLL_PERIOD_UNLOCK)
+   * @param {string} periodId    'YYYY-MM'
+   * @param {string} [reason]
+   * @returns {{ ok: boolean, period_id: string, message: string }}
+   */
+  function unlockPayrollPeriod(actorEmail, periodId, reason) {
+    var actor = RBAC.resolveActor(actorEmail);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_PERIOD_UNLOCK);
+    RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_PERIOD_UNLOCK);
+
+    periodId = String(periodId || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(periodId)) return { ok: false, period_id: periodId, message: 'Period must be YYYY-MM' };
+    if (!PayrollPeriodState.getLock(periodId).locked) {
+      return { ok: false, period_id: periodId, message: 'Payroll for ' + periodId + ' is not locked.' };
+    }
+    var id = Identifiers.generateId();
+    DAL.appendRow(Config.TABLES.FACT_PAYROLL_LEDGER, {
+      event_id: id, period_id: periodId, event_type: PayrollPeriodState.EVENTS.UNLOCKED,
+      timestamp: new Date().toISOString(), actor_code: actor.personCode || '', actor_role: actor.role || '',
+      person_code: '', design_hours: 0, qc_hours: 0, design_pay: 0, qc_pay: 0, bonus_amount: 0, total_pay: 0,
+      status: 'UNLOCKED', notes: String(reason || '').trim().substring(0, 500),
+      idempotency_key: 'PAYROLL_PERIOD_UNLOCKED|' + periodId + '|' + id, payload_json: '{}'
+    }, { callerModule: MODULE, periodId: periodId });
+    Logger.info('PAYROLL_PERIOD_UNLOCKED', { module: MODULE, period_id: periodId, actor: actor.personCode, reason: reason || '' });
+    return { ok: true, period_id: periodId, message: 'Payroll for ' + periodId + ' unlocked.' };
   }
 
   // ============================================================
@@ -1873,6 +2235,13 @@ var PayrollEngine = (function () {
      * Only processes staff who have confirmed their payout statement.
      */
     approveAllPayroll: approveAllPayroll,
+
+    /** P2: CEO-only — re-open a locked payroll month. */
+    unlockPayrollPeriod: unlockPayrollPeriod,
+
+    // P2 — exposed for the Jest suite (same precedent as below).
+    checkTimesheetGate_: checkTimesheetGate_,
+    unpaidSupplemental_: unpaidSupplemental_,
 
     /**
      * CEO/HR_ACCOUNTING preview trigger — computes base pay + supervisor
