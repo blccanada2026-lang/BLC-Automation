@@ -2145,6 +2145,9 @@ function renderTstClient_(d, c) {
   left.appendChild(tscEl_('span', '  ' + c.client_code + ' · ' + c.total_hours + ' hrs'));
   var right = tscEl_('div'); right.style.display = 'flex'; right.style.gap = '8px'; right.style.alignItems = 'center';
   if (c.state === 'LOCKED') right.appendChild(tscBadge_('LOCKED', '🔒 Sent ' + tscDate_(c.sent_at) + (c.sent_by ? ' by ' + c.sent_by : '')));
+  if (c.state === 'LOCKED' && typeof _data !== 'undefined' && _data && _data.perms && _data.perms.canUnlockTimesheet) {
+    right.appendChild(renderTstUnlock_(d, c));
+  }
   else if (c.state === 'READY') right.appendChild(tscBadge_('READY'));
   else right.appendChild(tscBadge_('IN_PROGRESS', c.confirmed_count + ' of ' + c.total_count + ' confirmed'));
 
@@ -2206,6 +2209,29 @@ function renderTstClient_(d, c) {
   tbl.appendChild(tb);
   var wrap = tscEl_('div', null, 'dash-panel-body'); wrap.appendChild(tbl); card.appendChild(wrap);
   return card;
+}
+
+// CEO only (server re-checks TIMESHEET_UNLOCK_SENT). First click asks for a reason.
+function renderTstUnlock_(d, c) {
+  var wrap = tscEl_('span'); wrap.style.display = 'inline-flex'; wrap.style.gap = '6px';
+  var btn = tscEl_('button', '🔓 Unlock', 'btn-muted btn-sm');
+  var reason = tscEl_('input'); reason.type = 'text'; reason.maxLength = 500;
+  reason.placeholder = 'Why unlock? (optional)'; reason.style.display = 'none'; reason.style.width = '180px';
+  btn.addEventListener('click', function() {
+    if (reason.style.display === 'none') { reason.style.display = 'inline-block'; btn.textContent = 'Confirm unlock'; reason.focus(); return; }
+    btn.disabled = true;
+    TOKEN_RUN
+      .withSuccessHandler(function(json) {
+        var r = JSON.parse(json);
+        if (!r.ok) { btn.disabled = false; showToast((r.errors || []).join(' • ') || 'Could not unlock.', 'error'); return; }
+        showToast(r.pending ? r.message : c.client_name + ' unlocked.', r.pending ? 'info' : 'success');
+        loadTsTracker_(d.period_id);
+      })
+      .withFailureHandler(function(err) { btn.disabled = false; showToast('Error: ' + (err.message || String(err)), 'error'); })
+      .portal_unlockClientSent(d.period_id, c.client_code, reason.value.trim());
+  });
+  wrap.appendChild(reason); wrap.appendChild(btn);
+  return wrap;
 }
 
 function wireTimesheetConfirmation_() {

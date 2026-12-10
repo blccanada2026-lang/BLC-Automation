@@ -182,6 +182,9 @@ var RBAC = (function () {
     // Scope is per-action (ACTION_SCOPES below), NOT ROLE_SCOPES: own hours
     // only, except CEO/HR_ACCOUNTING who may act on behalf of anyone.
     TIMESHEET_CONFIRM:   'TIMESHEET_CONFIRM',
+    // CTO 2026-12-10: undo a mistaken "Mark as Sent" (appends an UNLOCK_SENT
+    // row to FACT_TIMESHEET_CONFIRMATIONS). CEO only — not ADMIN/HR/SYSTEM.
+    TIMESHEET_UNLOCK_SENT: 'TIMESHEET_UNLOCK_SENT',
     REPORT_GENERATE:     'REPORT_GENERATE',     // Generate payroll/operational reports
     // ── Queue ────────────────────────────────────────────────
     QUEUE_MODIFY:       'QUEUE_MODIFY',    // Update STG_PROCESSING_QUEUE entries
@@ -302,6 +305,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -343,6 +347,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -392,6 +397,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -433,6 +439,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    false,  // PM cannot change system config
@@ -474,6 +481,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: true,   // enforceFinancialAccess() also required
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
+      TIMESHEET_UNLOCK_SENT: true,  // CEO only (CTO 2026-12-10)
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -515,6 +523,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  true,   // matches BILLING_RUN's scope — corrected 2026-08-06, explicit business decision
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -562,6 +571,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: true,
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: no automation confirms hours — deliberate break from "SYSTEM: true for all"
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    true,
       ADMIN_CONFIG:    true,
@@ -602,6 +612,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     false,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,
@@ -647,6 +658,7 @@ var RBAC = (function () {
       APPROVE_ALL_PAYROLL: false,
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
+      TIMESHEET_UNLOCK_SENT: false,
       REPORT_GENERATE:     true,
       QUEUE_MODIFY:    false,
       ADMIN_CONFIG:    false,

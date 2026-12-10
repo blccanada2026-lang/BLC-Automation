@@ -39,7 +39,7 @@ beforeEach(() => {
   global.Config = { TABLES: { FACT_WORK_LOGS: 'FACT_WORK_LOGS', VW_JOB_CURRENT_STATE: 'VW_JOB_CURRENT_STATE',
                               DIM_CLIENT_MASTER: 'DIM_CLIENT_MASTER', DIM_STAFF_ROSTER: 'DIM_STAFF_ROSTER',
                               FACT_TIMESHEET_CONFIRMATIONS: T },
-                    FORM_TYPES: { TIMESHEET_CONFIRM: 'TIMESHEET_CONFIRM', TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT' },
+                    FORM_TYPES: { TIMESHEET_CONFIRM: 'TIMESHEET_CONFIRM', TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT', TIMESHEET_CLIENT_UNLOCK: 'TIMESHEET_CLIENT_UNLOCK' },
                     isDev: () => true };
   const key = (t, o) => (o && o.periodId) ? t + '|' + o.periodId : t;
   global.DAL = {
@@ -73,7 +73,7 @@ const payload = (o) => Object.assign({ period_id: '2026-12B', client_code: 'TEST
   total_hours: ds1Line().total_hours, entries_hash: ds1Line().entries_hash }, o || {});
 
 test('registers both form types', () => {
-  expect(Object.keys(registered).sort()).toEqual(['TIMESHEET_CLIENT_SENT', 'TIMESHEET_CONFIRM']);
+  expect(Object.keys(registered).sort()).toEqual(['TIMESHEET_CLIENT_SENT', 'TIMESHEET_CLIENT_UNLOCK', 'TIMESHEET_CONFIRM']);
 });
 
 describe('TIMESHEET_CONFIRM', () => {
@@ -176,5 +176,34 @@ describe('TIMESHEET_CLIENT_SENT (Mark as Sent)', () => {
     expect(H().handleMarkSent(item('S5', { period_id: '2026-12B', client_code: 'TEST-CLIENT-X' }), HR))
       .toMatchObject({ success: false });
     expect(rows()).toHaveLength(0);
+  });
+});
+
+describe('TIMESHEET_CLIENT_UNLOCK (CEO only)', () => {
+  const unlock = (id, extra) => item(id, Object.assign({ period_id: '2026-12B', client_code: 'TEST-CLIENT' }, extra || {}));
+
+  test('CEO unlocks a locked client: UNLOCK_SENT row appended, lock row kept, client no longer LOCKED', () => {
+    H().handleMarkSent(item('S1', { period_id: '2026-12B', client_code: 'TEST-CLIENT' }), HR);
+    expect(H().handleUnlock(unlock('U1', { reason: 'sent by mistake' }), CEO)).toMatchObject({ success: true, status: 'UNLOCKED' });
+    expect(rows().map(r => r.action)).toEqual(['SENT_TO_CLIENT', 'UNLOCK_SENT']);
+    expect(rows()[1]).toMatchObject({ created_by: 'TCEO', dispute_notes: 'sent by mistake', person_code: '' });
+    expect(E().getConfirmationStatus('2026-12B').clients[0].state).toBe('IN_PROGRESS');
+    expect(H().handleMarkSent(item('S2', { period_id: '2026-12B', client_code: 'TEST-CLIENT' }), HR)).toMatchObject({ status: 'SENT_TO_CLIENT' });
+    expect(E().getConfirmationStatus('2026-12B').clients[0].state).toBe('LOCKED');
+  });
+
+  test('HR, ADMIN, PM, designer cannot unlock', () => {
+    H().handleMarkSent(item('S1', { period_id: '2026-12B', client_code: 'TEST-CLIENT' }), HR);
+    [HR, ADMIN, PM, DS1].forEach(a => expect(() => H().handleUnlock(unlock('U' + a.personCode), a)).toThrow(/permission/i));
+    expect(rows()).toHaveLength(1);
+  });
+
+  test('not locked → rejected without writing; replayed queue item is a duplicate', () => {
+    expect(H().handleUnlock(unlock('U2'), CEO)).toMatchObject({ success: false });
+    expect(rows()).toHaveLength(0);
+    H().handleMarkSent(item('S1', { period_id: '2026-12B', client_code: 'TEST-CLIENT' }), HR);
+    H().handleUnlock(unlock('U3'), CEO);
+    expect(H().handleUnlock(unlock('U3'), CEO)).toEqual({ success: true, status: 'DUPLICATE' });
+    expect(rows()).toHaveLength(2);
   });
 });

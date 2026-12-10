@@ -244,3 +244,17 @@ test('getDefaultPeriod = most recent closed half-month', () => {
 test('getRecentPeriods steps back across the year boundary', () => {
   expect(E().getRecentPeriods(4, new Date(2027, 0, 20))).toEqual(['2027-01A', '2026-12B', '2026-12A', '2026-11B']);
 });
+
+test('latest lock/unlock row decides: SENT → UNLOCK → not locked; SENT again → locked', () => {
+  const row = (action) => ({ event_id: 'L' + Math.random(), period_id: '2026-12A', person_code: '', client_code: 'TEST-CLIENT',
+                             action, created_by: 'TCEO', created_at: '2026-12-17T10:00:00Z' });
+  store[CONF + '|2026-12'].push(row('SENT_TO_CLIENT'));
+  expect(E().getClientLock('TEST-CLIENT', '2026-12A')).not.toBeNull();
+  store[CONF + '|2026-12'].push(row('UNLOCK_SENT'));
+  expect(E().getClientLock('TEST-CLIENT', '2026-12A')).toBeNull();
+  const st = E().getConfirmationStatus('2026-12A');
+  expect(st.clients.find(c => c.client_code === 'TEST-CLIENT').state).toBe('IN_PROGRESS');
+  expect(st.persons.map(p => p.person_code)).toEqual(['DS1', 'QC1']);   // unlock row is not a person
+  store[CONF + '|2026-12'].push(row('SENT_TO_CLIENT'));
+  expect(E().getConfirmationStatus('2026-12A').clients.find(c => c.client_code === 'TEST-CLIENT').state).toBe('LOCKED');
+});

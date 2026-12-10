@@ -32,7 +32,7 @@ beforeEach(() => {
   };
   global.Config = { TABLES: { FACT_WORK_LOGS: 'FACT_WORK_LOGS', VW_JOB_CURRENT_STATE: 'VW_JOB_CURRENT_STATE',
       DIM_CLIENT_MASTER: 'DIM_CLIENT_MASTER', DIM_STAFF_ROSTER: 'DIM_STAFF_ROSTER', FACT_TIMESHEET_CONFIRMATIONS: T },
-    FORM_TYPES: { TIMESHEET_CONFIRM: 'TIMESHEET_CONFIRM', TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT' }, isDev: () => true };
+    FORM_TYPES: { TIMESHEET_CONFIRM: 'TIMESHEET_CONFIRM', TIMESHEET_CLIENT_SENT: 'TIMESHEET_CLIENT_SENT', TIMESHEET_CLIENT_UNLOCK: 'TIMESHEET_CLIENT_UNLOCK' }, isDev: () => true };
   const key = (t, o) => (o && o.periodId) ? t + '|' + o.periodId : t;
   global.DAL = {
     readAll: (t, o) => { if (t === T && !(key(t, o) in store)) throw Object.assign(new Error('x'), { code: 'SHEET_NOT_FOUND' });
@@ -132,4 +132,12 @@ test('tracker + Mark as Sent: CEO/HR only; client goes LOCKED; second click is A
 test('Mark as Sent on an open period is refused synchronously', () => {
   expect(J(portal_markClientSentToClient('tok-hr', '2027-01A', 'TEST-CLIENT')).errors.join()).toMatch(/not closed|No hours/);
   expect(queue).toHaveLength(0);
+});
+
+test('unlock: CEO only, end to end; refused when not locked', () => {
+  expect(J(portal_unlockClientSent('tok-ceo', '2026-12B', 'TEST-CLIENT', '')).ok).toBe(false);
+  portal_markClientSentToClient('tok-hr', '2026-12B', 'TEST-CLIENT');
+  expect(() => portal_unlockClientSent('tok-hr', '2026-12B', 'TEST-CLIENT', 'x')).toThrow();
+  expect(J(portal_unlockClientSent('tok-ceo', '2026-12B', 'test-client', 'mistake'))).toMatchObject({ ok: true, status: 'UNLOCKED' });
+  expect(J(portal_getConfirmationDashboard('tok-ceo', '2026-12B')).clients[0].state).toBe('IN_PROGRESS');
 });

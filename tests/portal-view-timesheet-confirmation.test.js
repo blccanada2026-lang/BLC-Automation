@@ -126,6 +126,7 @@ describe('Tracker', () => {
   });
 
   test('LOCKED client has no Mark as Sent; "confirm for them" only for non-confirmed people', () => {
+    global._data = { perms: { canUnlockTimesheet: false } };
     ids['tsc-section'].style.display = 'block';
     renderTsTracker_(dash([client({ state: 'LOCKED', locked: true, sent_at: '2026-12-17T10:00:00Z', sent_by: 'THR' })]));
     const bs = buttons(ids['tst-body']).map(b => b.textContent);
@@ -135,4 +136,26 @@ describe('Tracker', () => {
     expect(calls[0].fn).toBe('portal_getMyTimesheetForConfirmation');
     expect(calls[0].args).toEqual(['2026-12B', 'QC1']);
   });
+});
+
+test('Unlock: shown only to CEO on a LOCKED client; asks for a reason first, then calls the server', () => {
+  const locked = { period_id: '2026-12B', period_closed: true, periods: ['2026-12B'],
+    summary: { people: 1, confirmed: 0, pending: 1, disputed: 0, clients: 1, ready_clients: 0, locked_clients: 1 },
+    clients: [{ client_code: 'TEST-CLIENT', client_name: 'Test Client', total_hours: 2, state: 'LOCKED', locked: true,
+                sent_at: '2026-12-17T10:00:00Z', confirmed_count: 0, total_count: 1, designers: [] }] };
+  global._data = { perms: { canUnlockTimesheet: false } };
+  renderTsTracker_(locked);
+  expect(buttons(ids['tst-body'])).toHaveLength(0);
+  global._data = { perms: { canUnlockTimesheet: true } };
+  renderTsTracker_(locked);
+  const u = buttons(ids['tst-body'])[0];
+  expect(u.textContent).toBe('🔓 Unlock');
+  u.listeners.click();
+  expect(calls).toHaveLength(0);
+  all(ids['tst-body'], n => n.tag === 'input')[0].value = 'sent by mistake';
+  u.listeners.click();
+  expect(calls[0]).toMatchObject({ fn: 'portal_unlockClientSent', args: ['2026-12B', 'TEST-CLIENT', 'sent by mistake'] });
+  locked.clients[0].state = 'READY'; locked.clients[0].locked = false;
+  renderTsTracker_(locked);
+  expect(buttons(ids['tst-body']).map(b => b.textContent)).toEqual(['📤 Mark as Sent']);
 });

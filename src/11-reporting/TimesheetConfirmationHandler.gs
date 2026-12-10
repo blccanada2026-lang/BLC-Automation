@@ -11,6 +11,8 @@
 //
 //   TIMESHEET_CONFIRM      → handle()          — CONFIRMED / DISPUTED row
 //   TIMESHEET_CLIENT_SENT  → handleMarkSent()  — SENT_TO_CLIENT lock row
+//   TIMESHEET_CLIENT_UNLOCK → handleUnlock()   — UNLOCK_SENT row (CEO only,
+//                                                 TIMESHEET_UNLOCK_SENT, 2026-12-10)
 //
 // Writes ONLY FACT_TIMESHEET_CONFIRMATIONS (append-only), in the partition
 // of the CONFIRMED period's month (TimesheetConfirmationEngine.partitionOf).
@@ -47,6 +49,12 @@ var TimesheetConfirmationHandler = (function () {
   var SENT_SCHEMA = {
     period_id:   { type: 'string', required: true, maxLength: 8,  label: 'Period' },
     client_code: { type: 'string', required: true, maxLength: 50, label: 'Client' }
+  };
+
+  var UNLOCK_SCHEMA = {
+    period_id:   { type: 'string', required: true,  maxLength: 8,   label: 'Period' },
+    client_code: { type: 'string', required: true,  maxLength: 50,  label: 'Client' },
+    reason:      { type: 'string', required: false, maxLength: 500, label: 'Reason' }
   };
 
   function table_() { return Config.TABLES.FACT_TIMESHEET_CONFIRMATIONS; }
@@ -194,10 +202,48 @@ var TimesheetConfirmationHandler = (function () {
     return { success: true, status: 'SENT_TO_CLIENT', ready: v.ready, event_id: row.event_id };
   }
 
+  /**
+   * TIMESHEET_CLIENT_UNLOCK — CEO undoes a mistaken Mark as Sent. Appends an
+   * UNLOCK_SENT row (A5 — the SENT_TO_CLIENT row stays as history); the
+   * latest lock/unlock row decides. Not locked → rejected, nothing written.
+   */
+  function handleUnlock(queueItem, actor) {
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.TIMESHEET_UNLOCK_SENT);   // R3 — first
+
+    var queueId    = queueItem.queue_id || '(unknown)';
+    var clean      = ValidationEngine.validate(UNLOCK_SCHEMA, parse_(queueItem), { module: MODULE, actor: actor });
+    var periodId   = String(clean.period_id).trim();
+    var clientCode = String(clean.client_code).trim().toUpperCase();
+    var partition  = TimesheetConfirmationEngine.partitionOf(periodId);
+    var ctx = { queue_id: queueId, period_id: periodId, client_code: clientCode };
+
+    var idemKey = Identifiers.buildIdempotencyKey('TIMESHEET_CLIENT_UNLOCK', queueId);
+    if (isDuplicate_(idemKey, partition)) return { success: true, status: 'DUPLICATE' };
+
+    if (!TimesheetConfirmationEngine.getClientLock(clientCode, periodId)) {
+      return reject_('TIMESHEET_UNLOCK_REJECTED', ctx, [clientCode + ' / ' + periodId + ' is not marked as sent']);
+    }
+
+    var row = {
+      event_id: Identifiers.generateId(), period_id: periodId, person_code: '', client_code: clientCode,
+      action: TimesheetConfirmationEngine.ACTIONS.UNLOCK_SENT, total_hours: '', entries_hash: '',
+      dispute_notes: String(clean.reason || '').trim(),
+      created_at: new Date().toISOString(), created_by: String(actor.personCode || '').toUpperCase(),
+      actor_role: actor.role || '', confirmed_on_behalf: 'FALSE', idempotency_key: idemKey
+    };
+    DAL.ensurePartition(table_(), partition, MODULE);
+    DAL.appendRow(table_(), row, { callerModule: MODULE, periodId: partition });
+
+    Logger.info('TIMESHEET_CLIENT_UNLOCKED', Object.assign({ module: MODULE, event_id: row.event_id,
+      actor_code: row.created_by, reason: row.dispute_notes }, ctx));
+    return { success: true, status: 'UNLOCKED', event_id: row.event_id };
+  }
+
   (function register_() {
     try {
       QueueProcessor.registerHandler(Config.FORM_TYPES.TIMESHEET_CONFIRM,     handle);
       QueueProcessor.registerHandler(Config.FORM_TYPES.TIMESHEET_CLIENT_SENT, handleMarkSent);
+      QueueProcessor.registerHandler(Config.FORM_TYPES.TIMESHEET_CLIENT_UNLOCK, handleUnlock);
     } catch (e) {
       console.log('[TimesheetConfirmationHandler REGISTRATION FAILED] ' + e.message);
     }
@@ -206,6 +252,7 @@ var TimesheetConfirmationHandler = (function () {
   return {
     handle:          handle,
     handleMarkSent:  handleMarkSent,
+    handleUnlock:    handleUnlock,
     resolveTarget:   resolveTarget,
     CONFIRM_SCHEMA:  CONFIRM_SCHEMA
   };

@@ -22,7 +22,8 @@
 //     match today's lines; otherwise PENDING with changed_since_confirmed
 //   - DISPUTED stays DISPUTED until the person acts again
 //   - a client is ready only if it has ≥1 person and ALL are CONFIRMED
-//   - client state: LOCKED (CEO/HR marked it sent — a SENT_TO_CLIENT row)
+//   - client state: LOCKED (CEO/HR marked it sent — a SENT_TO_CLIENT row;
+//     the latest SENT_TO_CLIENT / UNLOCK_SENT row decides, CEO can unlock)
 //     > READY > IN_PROGRESS ("X of Y"). Confirmations after the lock are
 //     still accepted and shown; they just no longer hold anything up.
 //
@@ -33,7 +34,7 @@ var TimesheetConfirmationEngine = (function () {
 
   var MODULE  = 'TimesheetConfirmationEngine';
   var TABLE   = 'FACT_TIMESHEET_CONFIRMATIONS';
-  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED', SENT_TO_CLIENT: 'SENT_TO_CLIENT' };
+  var ACTIONS = { CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED', SENT_TO_CLIENT: 'SENT_TO_CLIENT', UNLOCK_SENT: 'UNLOCK_SENT' };
   var STATUS  = { PENDING: 'PENDING', CONFIRMED: 'CONFIRMED', DISPUTED: 'DISPUTED' };
   var CLIENT_STATE = { LOCKED: 'LOCKED', READY: 'READY', IN_PROGRESS: 'IN_PROGRESS' };
   var PERIOD_RE = /^\d{4}-\d{2}[AB]$/;
@@ -150,7 +151,8 @@ var TimesheetConfirmationEngine = (function () {
   }
 
   // For this exact period_id: latest person row per "PERSON\x00CLIENT", and
-  // the FIRST SENT_TO_CLIENT row per CLIENT (the lock; later ones are no-ops).
+  // the current lock per CLIENT: the latest SENT_TO_CLIENT / UNLOCK_SENT row
+  // decides (UNLOCK_SENT → not locked; a later SENT_TO_CLIENT re-locks).
   function readRows_(periodId) {
     var rows;
     try {
@@ -164,10 +166,9 @@ var TimesheetConfirmationEngine = (function () {
       var r = rows[i];
       if (String(r.period_id || '').trim() !== periodId) continue;
       var cc = String(r.client_code || '').trim().toUpperCase();
-      if (String(r.action || '').trim() === ACTIONS.SENT_TO_CLIENT) {
-        if (!sent[cc]) sent[cc] = r;
-        continue;
-      }
+      var act = String(r.action || '').trim();
+      if (act === ACTIONS.SENT_TO_CLIENT) { sent[cc] = r; continue; }
+      if (act === ACTIONS.UNLOCK_SENT)    { sent[cc] = null; continue; }
       latest[String(r.person_code || '').trim().toUpperCase() + '\x00' + cc] = r;
     }
     return { latest: latest, sent: sent };

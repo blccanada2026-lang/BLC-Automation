@@ -18,6 +18,7 @@
 //   portal_disputeTimesheet(ptoken, payloadJson)
 //   portal_getConfirmationDashboard(ptoken, periodId)   — CEO/HR tracker
 //   portal_markClientSentToClient(ptoken, periodId, clientCode)  — lock
+//   portal_unlockClientSent(ptoken, periodId, clientCode, reason) — CEO unlock
 //
 // Not here yet (step 7, email): portal_sendTimesheetReminder.
 // ============================================================
@@ -96,6 +97,28 @@ function portal_markClientSentToClient(ptoken, periodId, clientCode) {
     ? { ok: true, status: 'SENT_TO_CLIENT', ready: v.ready, queue_id: queueId }
     : { ok: true, pending: true, ready: v.ready, queue_id: queueId,
         message: 'Submitted — the tracker will show LOCKED within a few minutes.' });
+}
+
+/**
+ * CEO-only: undo a mistaken "Mark as Sent" (TIMESHEET_UNLOCK_SENT).
+ * @returns {string} JSON: { ok, status|errors, pending? }
+ */
+function portal_unlockClientSent(ptoken, periodId, clientCode, reason) {
+  var email = PortalAuth.resolveEmail(ptoken);
+  var actor = RBAC.resolveActor(email);
+  RBAC.enforcePermission(actor, RBAC.ACTIONS.TIMESHEET_UNLOCK_SENT);
+
+  var pid = String(periodId || '').trim();
+  var cc  = String(clientCode || '').trim().toUpperCase();
+  if (!TimesheetConfirmationEngine.getClientLock(cc, pid)) {
+    return JSON.stringify({ ok: false, errors: [cc + ' / ' + pid + ' is not marked as sent'] });
+  }
+  var queueId = tsQueueAndProcess_(Config.FORM_TYPES.TIMESHEET_CLIENT_UNLOCK,
+                                   { period_id: pid, client_code: cc, reason: String(reason || '').trim() }, email);
+  var stillLocked = !!TimesheetConfirmationEngine.getClientLock(cc, pid);
+  return JSON.stringify(stillLocked
+    ? { ok: true, pending: true, queue_id: queueId, message: 'Submitted — the tracker will show it unlocked within a few minutes.' }
+    : { ok: true, status: 'UNLOCKED', queue_id: queueId });
 }
 
 // ── private helpers ─────────────────────────────────────────
