@@ -22,6 +22,14 @@
   - JobStartHandler has no ownership check: any designer, QC user or guest can start any job. Fix needs approval (RBAC).
   - TestRunner `SUITE_PERIOD_ID` is fixed at '2026-04'.
 - **New Version redeploy REQUIRED** (Portal.gs, PortalData.gs and PortalView.html changed).
+- **2026-12-09 Priority 1 timesheet confirmation, steps 1–6 (branch `feat/timesheet-confirmation`, DEV only, NOT on main or PROD):**
+  - Built: `FACT_TIMESHEET_CONFIRMATIONS` (partitioned by the confirmed period's month), `TimesheetConfirmationEngine` (reuses `ClientTimesheetEngine.getAllEntries`), `TimesheetConfirmationHandler` (2 form types), `TimesheetConfirmationPortal.gs`, Confirm My Hours panel and CEO/HR tracker.
+  - CTO decisions: TIMESHEET_CONFIRM (own hours only; CEO/HR on behalf, `confirmed_on_behalf`); no hard close, "Mark as Sent" locks a client.
+  - 2026-12-10: CEO-only Unlock (new RBAC TIMESHEET_UNLOCK_SENT), step 7 emails (day 1/3/5 + manual; REMINDER_SENT rows; DEV logs only), step 8 DEV suite (V3 suite 14 — closed-period block needs the 16th+), step 9 daily 01:00 Regina trigger. Disputes now reset to PENDING when the disputed hours change.
+  - Raj 2026-12-10: steps 7–9 accepted; dispute-reset approved; script TZ confirmed America/Regina; Raj to report MailApp.getRemainingDailyQuota().
+  - Legacy TimesheetNotifier: BOTH phases off at P1 go-live — manual trigger removal by Raj, no code change (code kept). One trigger drives both phases: runCheckTimesheetNotifications (src/11-reporting/TimesheetNotifier.gs:989). Later sprint: auto-send client PDF when READY/LOCKED.
+  - Next: Raj's DEV UAT + runV3Suite14 on/after Dec 16 → "DEV tests pass" → merge → PROD.
+  - PROD release checklist: merge to main → git push origin main → npm run push:prod → New Version redeploy → verify script TZ = America/Regina → delete the runCheckTimesheetNotifications trigger (Triggers page) → runInstallTimesheetConfirmationTrigger() + runCheckTimesheetConfirmationTrigger() (src/11-reporting/TimesheetConfirmationTriggers.gs:31/:53).
 - **2026-12-09 queue cleanup for FAILED rows (in PROD):**
   - All 141 FAILED rows are June–July test-harness leftovers, every one marked by `clearStalePendingItems_`. That helper fails ALL pending items, so rows are matched on the error message AND a test identifier.
   - 5 are test allocations on the real SBS job 2606-7020-A. They're flagged and included.
