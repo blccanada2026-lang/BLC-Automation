@@ -5069,33 +5069,78 @@ function describePeriodForConfirm_(periodId) {
   return monthName + ' ' + half + ', ' + m[1];
 }
 
+function buildPeriodOptions_() {
+  var now = new Date();
+  var opts = [];
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  // Build last 6 half-month periods (current + 5 previous)
+  var y = now.getFullYear(), m = now.getMonth(); // 0-based month
+  var half = now.getDate() <= 15 ? 'A' : 'B';
+  for (var i = 0; i < 6; i++) {
+    var mm = String(m + 1).replace(/^(\d)$/, '0$1');
+    var code = y + '-' + mm + half;
+    var label = MONTHS[m] + ' ' + (half === 'A' ? '1st–15th' : '16th–end') + ', ' + y;
+    opts.push({ code: code, label: label });
+    // step back one half-month
+    if (half === 'A') { half = 'B'; m--; if (m < 0) { m = 11; y--; } }
+    else { half = 'A'; }
+  }
+  return opts;
+}
+
 function generateClientTimesheets() {
-  var periodId = window.prompt(
-    'Period to generate (e.g. 2026-08A for Aug 1-15, 2026-08B for Aug 16-end), blank = current half-month:', '');
-  if (periodId === null) return; // user cancelled
+  var opts = buildPeriodOptions_();
+  // Build a modal with dropdown
+  var overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
+  var box = document.createElement('div');
+  box.style.cssText = 'background:#fff;border-radius:8px;padding:24px;max-width:400px;width:90%;box-shadow:0 4px 20px rgba(0,0,0,0.2);';
+  box.innerHTML = '<h3 style="margin:0 0 16px 0;font-size:16px;">Generate Client Timesheets</h3>' +
+    '<label style="display:block;margin-bottom:8px;font-size:13px;color:#555;">Select period:</label>' +
+    '<select id="gen-ts-period" style="width:100%;padding:8px;border:1px solid #ccc;border-radius:4px;font-size:14px;margin-bottom:16px;"></select>' +
+    '<p style="font-size:12px;color:#888;margin:0 0 16px 0;">This will overwrite the TIMESHEET_EXPORT sheet.</p>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+    '<button id="gen-ts-cancel" style="padding:8px 16px;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;">Cancel</button>' +
+    '<button id="gen-ts-go" style="padding:8px 16px;border:none;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer;font-weight:600;">Generate</button>' +
+    '</div>';
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
 
-  var confirmMsg = 'Generate client timesheets for ' + describePeriodForConfirm_(periodId) +
-    '? This overwrites the TIMESHEET_EXPORT sheet.';
-  if (!window.confirm(confirmMsg)) return;
+  var sel = document.getElementById('gen-ts-period');
+  for (var i = 0; i < opts.length; i++) {
+    var o = document.createElement('option');
+    o.value = opts[i].code;
+    o.textContent = opts[i].label + '  (' + opts[i].code + ')';
+    if (i === 0) o.selected = true;
+    sel.appendChild(o);
+  }
 
-  showLoading(true);
-  TOKEN_RUN
-    .withSuccessHandler(function (json) {
-      showLoading(false);
-      var result = JSON.parse(json);
-      var msg = 'Generated timesheets for ' + result.period_id + ' — ' +
-        result.client_codes.length + ' client(s).';
-      if (result.skipped_clients.length > 0) {
-        showToast(msg + ' Skipped (data issue, see logs): ' + result.skipped_clients.join(', ') + '.', 'info');
-      } else {
-        showToast(msg, 'success');
-      }
-    })
-    .withFailureHandler(function (err) {
-      showLoading(false);
-      showToast('Could not generate client timesheets: ' + err.message, 'error');
-    })
-    .portal_generateClientTimesheets(periodId);
+  document.getElementById('gen-ts-cancel').onclick = function() { document.body.removeChild(overlay); };
+  overlay.addEventListener('click', function(e) { if (e.target === overlay) document.body.removeChild(overlay); });
+
+  document.getElementById('gen-ts-go').onclick = function() {
+    var periodId = sel.value;
+    document.body.removeChild(overlay);
+
+    showLoading(true);
+    TOKEN_RUN
+      .withSuccessHandler(function (json) {
+        showLoading(false);
+        var result = JSON.parse(json);
+        var msg = 'Generated timesheets for ' + result.period_id + ' — ' +
+          result.client_codes.length + ' client(s).';
+        if (result.skipped_clients.length > 0) {
+          showToast(msg + ' Skipped (data issue, see logs): ' + result.skipped_clients.join(', ') + '.', 'info');
+        } else {
+          showToast(msg, 'success');
+        }
+      })
+      .withFailureHandler(function (err) {
+        showLoading(false);
+        showToast('Could not generate client timesheets: ' + err.message, 'error');
+      })
+      .portal_generateClientTimesheets(periodId);
+  };
 }
 
 function previewPayoutStatement() {
