@@ -176,6 +176,8 @@ var RBAC = (function () {
     BONUS_PREVIEW:       'BONUS_PREVIEW',       // Compute/preview supervisor bonus without committing
     BONUS_COMMIT:        'BONUS_COMMIT',        // Write PAYROLL_BONUS_SUPERVISOR rows — CEO/SYSTEM only
     APPROVE_ALL_PAYROLL: 'APPROVE_ALL_PAYROLL', // Final payroll sign-off (PAYROLL_PROCESSED) — CEO/SYSTEM only
+    // P2 (2026-12): Period lock/unlock — approveAllPayroll auto-locks; CEO-only unlock
+    PAYROLL_PERIOD_UNLOCK: 'PAYROLL_PERIOD_UNLOCK', // Unlock a locked payroll period — CEO-only
     TIMESHEET_GENERATE:  'TIMESHEET_GENERATE',  // Generate client/payroll timesheets
     // Priority 1 (2026-12-09, CTO-approved): confirm/dispute work-log hours
     // per semi-monthly period + client before the client timesheet is sent.
@@ -303,6 +305,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
@@ -345,6 +348,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
@@ -395,6 +399,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
@@ -437,6 +442,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   true,    // own hours only (ACTION_SCOPES default SELF)
       TIMESHEET_UNLOCK_SENT: false,
@@ -479,6 +485,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       true,
       BONUS_COMMIT:        true,   // enforceFinancialAccess() also required
       APPROVE_ALL_PAYROLL: true,   // enforceFinancialAccess() also required
+      PAYROLL_PERIOD_UNLOCK: true, // P2: CEO can unlock a locked payroll period
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       TIMESHEET_UNLOCK_SENT: true,  // CEO only (CTO 2026-12-10)
@@ -521,6 +528,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  true,   // matches BILLING_RUN's scope — corrected 2026-08-06, explicit business decision
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       TIMESHEET_UNLOCK_SENT: false,
@@ -569,6 +577,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       true,
       BONUS_COMMIT:        true,
       APPROVE_ALL_PAYROLL: true,
+      PAYROLL_PERIOD_UNLOCK: true,
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: no automation confirms hours — deliberate break from "SYSTEM: true for all"
       TIMESHEET_UNLOCK_SENT: false,
@@ -610,6 +619,7 @@ var RBAC = (function () {
       BONUS_PREVIEW:       false,
       BONUS_COMMIT:        false,
       APPROVE_ALL_PAYROLL: false,
+      PAYROLL_PERIOD_UNLOCK: false,
       TIMESHEET_GENERATE:  false,
       TIMESHEET_CONFIRM:   false,   // CTO 2026-12-09: not granted
       TIMESHEET_UNLOCK_SENT: false,
@@ -649,13 +659,14 @@ var RBAC = (function () {
       QC_APPROVE:      false,
       QC_REJECT:       false,
       BILLING_RUN:     true,   // Billing is financial-team-only (CEO/ADMIN/HR_ACCOUNTING) — corrected 2026-08-05
-      PAYROLL_RUN:     false,  // the existing, fused commit-shaped action — not granted in Phase B1
+      PAYROLL_RUN:     true,   // P2 (2026-12): CTO-approved — HR can run payroll calc + send paystubs (PAYROLL_COMMIT stays CEO-only)
       PAYROLL_VIEW:    true,
       PAYROLL_PREVIEW:     true,
       PAYROLL_COMMIT:      false,
       BONUS_PREVIEW:       true,
       BONUS_COMMIT:        false,
-      APPROVE_ALL_PAYROLL: false,
+      APPROVE_ALL_PAYROLL: true,   // P2 (2026-12): CTO-approved — HR can approve all payroll (covers CEO travel)
+      PAYROLL_PERIOD_UNLOCK: false, // CEO-only — HR cannot unlock a locked payroll period
       TIMESHEET_GENERATE:  true,
       TIMESHEET_CONFIRM:   true,    // ALL scope — may confirm on behalf of anyone (ACTION_SCOPES)
       TIMESHEET_UNLOCK_SENT: false,
@@ -1263,16 +1274,20 @@ var RBAC = (function () {
   // summaries but cannot execute payroll writes.
   // ============================================================
 
-  // Actions HR_ACCOUNTING may pass enforceFinancialAccess() for — the
-  // PREPARE + REVIEW set from the recorded business decision
-  // (PAYROLL_AUTOMATION_ARCHITECTURE.md §2). Deliberately does NOT
-  // include PAYROLL_RUN, PAYROLL_COMMIT, BONUS_COMMIT, or
-  // APPROVE_ALL_PAYROLL — those stay CEO/SYSTEM-only.
+  // Actions HR_ACCOUNTING may pass enforceFinancialAccess() for.
+  // Original Phase B1 set: PREPARE + REVIEW only. P2 (2026-12) CTO-approved
+  // expansion: added PAYROLL_RUN and APPROVE_ALL_PAYROLL so HR can run
+  // payroll and approve when CEO is travelling. PAYROLL_COMMIT and
+  // BONUS_COMMIT stay CEO/SYSTEM-only — HR cannot directly commit rows.
   var HR_ACCOUNTING_FINANCIAL_ACTIONS_ = {
     PAYROLL_PREVIEW:    true,
     BONUS_PREVIEW:      true,
     TIMESHEET_GENERATE: true,
-    REPORT_GENERATE:    true
+    REPORT_GENERATE:    true,
+    // P2 (2026-12): CTO-approved expansion — HR can run payroll and approve,
+    // covering CEO travel. PAYROLL_COMMIT and BONUS_COMMIT stay CEO-only.
+    PAYROLL_RUN:         true,
+    APPROVE_ALL_PAYROLL: true
   };
 
   // Actions ADMIN may pass enforceFinancialAccess() for — deliberately
@@ -1332,9 +1347,9 @@ var RBAC = (function () {
       'FINANCIAL_ACCESS_DENIED',
       '"' + (actor.displayName || actor.email) + '" (' + canonical + ') ' +
       'does not have financial access. ' +
-      'Only CEO and SYSTEM may execute payroll or direct billing ledger writes ' +
-      '(HR_ACCOUNTING may prepare/preview/generate specific actions only; ' +
-      'ADMIN may generate timesheets only).',
+      'Only CEO, SYSTEM, and HR_ACCOUNTING (for approved actions) may execute payroll or direct billing ledger writes ' +
+      '(HR_ACCOUNTING may run payroll, approve payroll, prepare/preview/generate; ' +
+      'ADMIN may generate timesheets only; PAYROLL_COMMIT and BONUS_COMMIT remain CEO/SYSTEM-only).',
       {
         email:      actor.email,
         personCode: actor.personCode,

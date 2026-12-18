@@ -28,8 +28,9 @@
 // ║    3. Staff confirms via portal → PAYROLL_CONFIRMED      ║
 // ║    4. CEO approves all → PAYROLL_PROCESSED              ║
 // ║                                                         ║
-// ║  Permission: PAYROLL_RUN (CEO only) +                   ║
-// ║              enforceFinancialAccess()                   ║
+// ║  Permission: PAYROLL_RUN (CEO + HR) +                    ║
+// ║              APPROVE_ALL_PAYROLL (CEO + HR) +            ║
+// ║              enforceFinancialAccess(actor, action)       ║
 // ╚══════════════════════════════════════════════════════════╝
 //
 // CURRENCY RULE:
@@ -715,6 +716,15 @@ var PayrollEngine = (function () {
       || 'HR@bluelotuscanada.ca';
   }
 
+  /**
+   * Returns CEO email for CC when HR triggers payroll. P2 (2026-12).
+   * @returns {string}
+   */
+  function resolveCeoRecipient_() {
+    return PropertiesService.getScriptProperties().getProperty('CEO_BRIEFING_RECIPIENT')
+      || 'raj.nair@bluelotuscanada.ca';
+  }
+
   function sendPaystubEmail_(staff, personCode, periodId, row) {
     // Under HR routing the recipient no longer depends on staff.email — a
     // missing address must not suppress the email HR still needs to see.
@@ -905,6 +915,13 @@ var PayrollEngine = (function () {
       return;
     }
 
+    // P2 (2026-12): When HR triggers payroll, CC the CEO so both see the summary.
+    // When CEO triggers, HR is already the primary recipient (via PAYSTUB_ROUTE_TO_HR_).
+    var ccRecipient = '';
+    if (meta && meta.actorRole === 'HR_ACCOUNTING') {
+      ccRecipient = resolveCeoRecipient_();
+    }
+
     try {
       var lines = ['Hi,', '', 'Payout statement summary for period: ' + periodId, ''];
       var anySectionRendered = false;
@@ -940,14 +957,18 @@ var PayrollEngine = (function () {
       lines.push('');
       lines.push('— BLC Payout System');
 
-      MailApp.sendEmail({
+      var emailOpts = {
         to:      recipient,
         subject: 'BLC Payout Statement Summary — ' + periodId + ' (Review)',
         body:    lines.join('\n')
-      });
+      };
+      if (ccRecipient) emailOpts.cc = ccRecipient;
+
+      MailApp.sendEmail(emailOpts);
 
       Logger.info('PAYOUT_STATEMENT_SUMMARY_SENT', {
-        module: MODULE, message: 'Payout statement summary sent', period_id: periodId, recipient: recipient
+        module: MODULE, message: 'Payout statement summary sent', period_id: periodId,
+        recipient: recipient, cc: ccRecipient || 'none'
       });
     } catch (emailErr) {
       Logger.warn('PAYOUT_STATEMENT_SUMMARY_FAILED', {
@@ -1122,6 +1143,48 @@ var PayrollEngine = (function () {
   }
 
   // ============================================================
+  // SECTION 9B: Period Lock helpers
+  //
+  // isPeriodLocked_() reads FACT_PAYROLL_LEDGER for the latest
+  // PAYROLL_PERIOD_LOCKED / PAYROLL_PERIOD_UNLOCKED event. The
+  // most recent one wins: locked if LOCKED, unlocked if UNLOCKED.
+  // No event = unlocked (backwards-compatible).
+  // ============================================================
+
+  /**
+   * @param {string} periodId
+   * @returns {boolean}
+   */
+  function isPeriodLocked_(periodId) {
+    var rows;
+    try {
+      rows = DAL.readAll(Config.TABLES.FACT_PAYROLL_LEDGER, {
+        callerModule: MODULE,
+        periodId:     periodId
+      });
+    } catch (e) {
+      if (e.code === 'SHEET_NOT_FOUND') return false;
+      throw e;
+    }
+
+    // Find the latest lock/unlock event by timestamp
+    var latestLockEvent = null;
+    var latestTimestamp  = '';
+    for (var i = 0; i < rows.length; i++) {
+      var etype = String(rows[i].event_type || '');
+      if (etype === 'PAYROLL_PERIOD_LOCKED' || etype === 'PAYROLL_PERIOD_UNLOCKED') {
+        var ts = String(rows[i].timestamp || '');
+        if (ts > latestTimestamp) {
+          latestTimestamp  = ts;
+          latestLockEvent = etype;
+        }
+      }
+    }
+
+    return latestLockEvent === 'PAYROLL_PERIOD_LOCKED';
+  }
+
+  // ============================================================
   // SECTION 10: runPayrollRun — BASE PAY ONLY
   //
   // Calculates design_pay + qc_pay in INR for all staff with
@@ -1145,9 +1208,19 @@ var PayrollEngine = (function () {
       // ── 1. Auth — double-guard ────────────────────────────
       var actor = RBAC.resolveActor(actorEmail);
       RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-      RBAC.enforceFinancialAccess(actor);
+      RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_RUN);
 
       var periodId = options.periodId || Identifiers.generateCurrentPeriodId();
+
+      // ── P2: Period lock gate ──────────────────────────────
+      if (isPeriodLocked_(periodId)) {
+        return {
+          success: false, processed: 0, skipped: 0, errors: [],
+          period_id: periodId,
+          error: 'PERIOD_LOCKED',
+          message: 'Payroll period ' + periodId + ' is locked. Contact CEO to unlock before re-running.'
+        };
+      }
 
       Logger.info('PAYROLL_RUN_START', {
         module: MODULE, message: 'Base pay run started',
@@ -1270,7 +1343,7 @@ var PayrollEngine = (function () {
       }
 
       // ── 6. Send HR summary ────────────────────────────────
-      if (processed > 0) sendPayoutStatementSummary_(periodId, { basePay: byPerson }, { committed: true, quarterPeriodId: null });
+      if (processed > 0) sendPayoutStatementSummary_(periodId, { basePay: byPerson }, { committed: true, quarterPeriodId: null, actorRole: actor.role });
 
       // ── 7. Refresh MART ───────────────────────────────────
       if (processed > 0) refreshMartPayrollSummary_(periodId);
@@ -1311,9 +1384,20 @@ var PayrollEngine = (function () {
       // ── 1. Auth ───────────────────────────────────────────
       var actor = RBAC.resolveActor(actorEmail);
       RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-      RBAC.enforceFinancialAccess(actor);
+      RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.PAYROLL_RUN);
 
       var periodId = options.periodId || Identifiers.generateCurrentPeriodId();
+
+      // ── P2: Period lock gate ──────────────────────────────
+      if (isPeriodLocked_(periodId)) {
+        return {
+          success: false, processed: 0,
+          period_id: periodId,
+          error: 'PERIOD_LOCKED',
+          message: 'Payroll period ' + periodId + ' is locked. Contact CEO to unlock before re-running.'
+        };
+      }
+
       // asOfDate = first day of the period — Task 2 effective-dating. This is
       // the supervisor-bonus attribution path itself: a re-run of a past
       // month's bonus after a later supervisor_code change must still credit
@@ -1446,7 +1530,7 @@ var PayrollEngine = (function () {
         }
       }
 
-      if (processed > 0) sendPayoutStatementSummary_(periodId, { supervisorBonus: bySupervisor }, { committed: true, quarterPeriodId: null });
+      if (processed > 0) sendPayoutStatementSummary_(periodId, { supervisorBonus: bySupervisor }, { committed: true, quarterPeriodId: null, actorRole: actor.role });
 
       if (processed > 0) refreshMartPayrollSummary_(periodId);
 
@@ -1553,8 +1637,8 @@ var PayrollEngine = (function () {
    */
   function approveAllPayroll(actorEmail, periodId) {
     var actor = RBAC.resolveActor(actorEmail);
-    RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_RUN);
-    RBAC.enforceFinancialAccess(actor);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL);
+    RBAC.enforceFinancialAccess(actor, RBAC.ACTIONS.APPROVE_ALL_PAYROLL);
 
     HealthMonitor.startExecution(MODULE);
     var wasPartial = false;
@@ -1635,15 +1719,100 @@ var PayrollEngine = (function () {
 
       if (processed > 0) refreshMartPayrollSummary_(periodId);
 
+      // ── P2: Auto-lock the period after approval ───────────
+      if (processed > 0 && !wasPartial) {
+        var lockRow = {
+          event_id:        Identifiers.generateId(),
+          period_id:       periodId,
+          event_type:      'PAYROLL_PERIOD_LOCKED',
+          timestamp:       new Date().toISOString(),
+          actor_code:      actor.personCode || '',
+          actor_role:      actor.role       || '',
+          person_code:     '',
+          design_hours:    0,
+          qc_hours:        0,
+          design_pay:      0,
+          qc_pay:          0,
+          bonus_amount:    0,
+          total_pay:       0,
+          status:          'LOCKED',
+          notes:           'Period auto-locked after payroll approval',
+          idempotency_key: '',
+          payload_json:    JSON.stringify({ locked_at: new Date().toISOString(), locked_by: actorEmail })
+        };
+        DAL.appendRow(Config.TABLES.FACT_PAYROLL_LEDGER, lockRow, {
+          callerModule: MODULE, periodId: periodId
+        });
+        Logger.info('PAYROLL_PERIOD_LOCKED', {
+          module: MODULE, period_id: periodId, actor: actorEmail
+        });
+      }
+
       Logger.info('PAYROLL_ALL_APPROVED', {
         module: MODULE, processed: processed, skipped: skipped, period_id: periodId
       });
 
-      return { processed: processed, skipped: skipped, period_id: periodId, partial: wasPartial };
+      return { processed: processed, skipped: skipped, period_id: periodId, partial: wasPartial, locked: (processed > 0 && !wasPartial) };
 
     } finally {
       HealthMonitor.endExecution();
     }
+  }
+
+  // ============================================================
+  // SECTION 13B: unlockPayrollPeriod — CEO-only unlock
+  //
+  // Appends a PAYROLL_PERIOD_UNLOCKED row. The latest lock/unlock
+  // row in the period determines the state.
+  // ============================================================
+
+  /**
+   * @param {string} actorEmail  CEO only
+   * @param {string} periodId
+   * @returns {{ ok: boolean, period_id: string, message: string }}
+   */
+  function unlockPayrollPeriod(actorEmail, periodId) {
+    var actor = RBAC.resolveActor(actorEmail);
+    RBAC.enforcePermission(actor, RBAC.ACTIONS.PAYROLL_PERIOD_UNLOCK);
+    RBAC.enforceFinancialAccess(actor);  // CEO-only — no action override
+
+    if (!periodId) {
+      return { ok: false, period_id: '', message: 'Period ID is required.' };
+    }
+
+    if (!isPeriodLocked_(periodId)) {
+      return { ok: true, period_id: periodId, message: 'Period ' + periodId + ' is already unlocked.' };
+    }
+
+    var unlockRow = {
+      event_id:        Identifiers.generateId(),
+      period_id:       periodId,
+      event_type:      'PAYROLL_PERIOD_UNLOCKED',
+      timestamp:       new Date().toISOString(),
+      actor_code:      actor.personCode || '',
+      actor_role:      actor.role       || '',
+      person_code:     '',
+      design_hours:    0,
+      qc_hours:        0,
+      design_pay:      0,
+      qc_pay:          0,
+      bonus_amount:    0,
+      total_pay:       0,
+      status:          'UNLOCKED',
+      notes:           'Period unlocked by CEO',
+      idempotency_key: '',
+      payload_json:    JSON.stringify({ unlocked_at: new Date().toISOString(), unlocked_by: actorEmail })
+    };
+
+    DAL.appendRow(Config.TABLES.FACT_PAYROLL_LEDGER, unlockRow, {
+      callerModule: MODULE, periodId: periodId
+    });
+
+    Logger.info('PAYROLL_PERIOD_UNLOCKED', {
+      module: MODULE, period_id: periodId, actor: actorEmail
+    });
+
+    return { ok: true, period_id: periodId, message: 'Period ' + periodId + ' has been unlocked.' };
   }
 
   // ============================================================
@@ -1739,7 +1908,7 @@ var PayrollEngine = (function () {
           unexpectedBlockedPairs:  unexpectedBlockedPairs,
           skippedNonTeamLead:      skippedNonTeamLead,
           quarterlyBonus:          quarterlyBonus
-        }, { committed: false, quarterPeriodId: quarterPeriodId });
+        }, { committed: false, quarterPeriodId: quarterPeriodId, actorRole: actor.role });
       }
 
       Logger.info('PAYOUT_STATEMENT_PREVIEWED', {
@@ -1935,7 +2104,17 @@ var PayrollEngine = (function () {
     // can rebuild the summary and send the correction email after writing
     // correction rows, same precedent as every other function exposed above.
     refreshMartPayrollSummary_:   refreshMartPayrollSummary_,
-    sendBonusAdjustmentEmail_:    sendBonusAdjustmentEmail_
+    sendBonusAdjustmentEmail_:    sendBonusAdjustmentEmail_,
+
+    /**
+     * P2: Unlock a locked payroll period. CEO-only.
+     */
+    unlockPayrollPeriod: unlockPayrollPeriod,
+
+    /**
+     * P2: Check if a period is locked. Exposed for portal/tests.
+     */
+    isPeriodLocked: isPeriodLocked_
   };
 
 }());
