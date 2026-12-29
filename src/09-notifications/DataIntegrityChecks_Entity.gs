@@ -142,10 +142,21 @@ function checkTestContamination_() {
 // history isn't an actionable finding, just noise) and blank
 // allocated_to, must match a person_code in DIM_STAFF_ROSTER with
 // active=TRUE. Catches blanks, email addresses, and inactive/departed
-// staff still assigned to active jobs.
+// staff still assigned to active jobs. COMPLETED_BILLABLE jobs may keep
+// an inactive roster code (see DIM_FINISHED_UNBILLED_STATES_).
 // ─────────────────────────────────────────────────────────────
 
 var DIM_TERMINAL_STATES_ = { INVOICED: true, VOIDED: true, CANCELLED: true };
+
+// Check 8 only: finished work waiting to be invoiced. The person who did
+// the work stays on the job after they leave, so a departed staff member
+// here is history, not a reassignment to make. An inactive code that is
+// still in DIM_STAFF_ROSTER is accepted for these states; blanks are
+// skipped as before, and emails or codes missing from the roster are
+// still flagged (and still block billing via PreBillingGate).
+// Kept separate from DIM_TERMINAL_STATES_ because Check 9 must keep
+// treating COMPLETED_BILLABLE as a forward-looking billing risk.
+var DIM_FINISHED_UNBILLED_STATES_ = { COMPLETED_BILLABLE: true };
 
 /**
  * @param {Object} [jobFilter] Set of job_number -> true. When provided
@@ -157,11 +168,13 @@ function checkAllocatedToValidity_(jobFilter) {
 
   var staffRows = DAL.readAll(Config.TABLES.DIM_STAFF_ROSTER, { callerModule: MODULE });
   var activeStaff = {};
+  var knownStaff  = {}; // any roster code, active or not
   staffRows.forEach(function(s) {
-    var isActive = s.active === true || String(s.active || '').toUpperCase().trim() === 'TRUE';
-    if (!isActive) return;
     var code = String(s.person_code || '').trim().toUpperCase();
-    if (code) activeStaff[code] = true;
+    if (!code) return;
+    knownStaff[code] = true;
+    var isActive = s.active === true || String(s.active || '').toUpperCase().trim() === 'TRUE';
+    if (isActive) activeStaff[code] = true;
   });
 
   var vwRows = DAL.readAll(Config.TABLES.VW_JOB_CURRENT_STATE, { callerModule: MODULE });
@@ -170,10 +183,12 @@ function checkAllocatedToValidity_(jobFilter) {
   var allJobNumbers = [];
   vwRows.forEach(function(r) {
     if (jobFilter && !jobFilter[r.job_number]) return;
-    if (DIM_TERMINAL_STATES_[String(r.current_state || '').toUpperCase()]) return;
+    var state = String(r.current_state || '').toUpperCase();
+    if (DIM_TERMINAL_STATES_[state]) return;
     var allocatedTo = String(r.allocated_to || '').trim();
     if (!allocatedTo) return;
     if (activeStaff[allocatedTo.toUpperCase()]) return;
+    if (DIM_FINISHED_UNBILLED_STATES_[state] && knownStaff[allocatedTo.toUpperCase()]) return;
 
     if (!byInvalidCode[allocatedTo]) byInvalidCode[allocatedTo] = { count: 0, jobs: [] };
     byInvalidCode[allocatedTo].count++;

@@ -197,3 +197,42 @@ describe('checkAllocatedToValidity_() — all_job_numbers field', () => {
     expect(result[0].data.samples.GHOST.count).toBe(3);
   });
 });
+
+describe('checkAllocatedToValidity_() — departed staff on finished, unbilled jobs', () => {
+  beforeEach(() => {
+    loadSrc('../src/09-notifications/DataIntegrityChecks_Entity.gs');
+    store['DIM_STAFF_ROSTER'] = [
+      { person_code: 'DBS', active: 'TRUE' },
+      { person_code: 'PBG', active: 'FALSE' }
+    ];
+  });
+
+  test('inactive roster code on COMPLETED_BILLABLE jobs is not flagged', () => {
+    store['VW_JOB_CURRENT_STATE'] = [
+      { job_number: 'J1', current_state: 'COMPLETED_BILLABLE', allocated_to: 'PBG' },
+      { job_number: 'J2', current_state: 'INVOICED',           allocated_to: 'PBG' }
+    ];
+    expect(checkAllocatedToValidity_(null)).toHaveLength(0);
+  });
+
+  test('inactive roster code on ON_HOLD jobs is still flagged', () => {
+    store['VW_JOB_CURRENT_STATE'] = [
+      { job_number: 'J1', current_state: 'COMPLETED_BILLABLE', allocated_to: 'PBG' },
+      { job_number: 'J3', current_state: 'ON_HOLD',            allocated_to: 'PBG' }
+    ];
+    var result = checkAllocatedToValidity_(null);
+    expect(result).toHaveLength(1);
+    expect(result[0].data.job_count).toBe(1);
+    expect(result[0].data.all_job_numbers).toEqual(['J3']);
+  });
+
+  test('code missing from the roster is still flagged on COMPLETED_BILLABLE jobs', () => {
+    store['VW_JOB_CURRENT_STATE'] = [
+      { job_number: 'J4', current_state: 'COMPLETED_BILLABLE', allocated_to: 'GHOST' },
+      { job_number: 'J5', current_state: 'COMPLETED_BILLABLE', allocated_to: 'someone@example.com' }
+    ];
+    var result = checkAllocatedToValidity_(null);
+    expect(result).toHaveLength(1);
+    expect(result[0].data.job_count).toBe(2);
+  });
+});

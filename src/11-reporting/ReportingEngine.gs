@@ -183,6 +183,11 @@ var ReportingEngine = (function () {
   function buildAccountMap_(jobClientMap) {
     var periods = discoverPartitions_(Config.TABLES.FACT_WORK_LOGS);
     var map     = {};
+    // Unknown job_numbers are collected and logged ONCE per run (see
+    // logUnknownJobs_ below). Logging one _SYS_LOGS row per unknown row
+    // made the nightly trigger exceed the 6-minute limit in DEV, where
+    // hundreds of legacy/test job_numbers have no VW row.
+    var unknown = { count: 0, jobs: {} };
 
     for (var p = 0; p < periods.length; p++) {
       var periodId = periods[p];
@@ -207,13 +212,15 @@ var ReportingEngine = (function () {
           Logger.warn('REPORTING_QUOTA_CUTOFF', {
             module: MODULE, section: 'accountMap', period: periodId, processed: i
           });
+          logUnknownJobs_(unknown);
           return { map: map, partial: true };
         }
         var jn     = String(rows[i].job_number || '').trim();
         var qty    = parseFloat(rows[i].quantity) || 0;
         var client = jobClientMap[jn];
         if (!client) {
-          Logger.warn('REPORTING_UNKNOWN_JOB', { module: MODULE, job_number: jn });
+          unknown.count++;
+          unknown.jobs[jn || '(blank)'] = true;
           continue;
         }
         var key = client + '|' + periodId;
@@ -221,7 +228,26 @@ var ReportingEngine = (function () {
         map[key].design_hours += qty;
       }
     }
+    logUnknownJobs_(unknown);
     return { map: map, partial: false };
+  }
+
+  /**
+   * Writes a single REPORTING_UNKNOWN_JOB warning summarising every
+   * work-log row whose job_number has no VW_JOB_CURRENT_STATE row.
+   * Keeps at most 25 sample job_numbers so the detail stays small.
+   *
+   * @param {{ count: number, jobs: Object }} unknown
+   */
+  function logUnknownJobs_(unknown) {
+    if (!unknown || unknown.count === 0) return;
+    var distinct = Object.keys(unknown.jobs);
+    Logger.warn('REPORTING_UNKNOWN_JOB', {
+      module:        MODULE,
+      row_count:     unknown.count,
+      distinct_jobs: distinct.length,
+      sample_jobs:   distinct.slice(0, 25)
+    });
   }
 
   // ============================================================
